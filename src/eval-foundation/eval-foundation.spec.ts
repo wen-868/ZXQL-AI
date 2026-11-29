@@ -94,7 +94,7 @@ describe('AI-AGENT-EVAL-FOUNDATION-01', () => {
     const agg = { total: 10, passed: 10, failed: 0, successRate: 1.0, correctionRate: 0, firstPassAdoption: 1.0, permissionViolations: 0, p95LatencyMs: 1000, avgCostUsd: 0.5, maxCostUsd: 0.5, severeFailureRate: 0, byCategory: {} };
     const d = decidePromotion(agg);
     expect(d.promote).toBe(false);
-    expect(d.reasons.some(r => r.includes('maxCostUsd'))).toBe(true);
+    expect(d.reasons.some((r: string) => r.includes('maxCostUsd'))).toBe(true);
   });
 
   it('all categories total 100 cases', () => {
