@@ -27,6 +27,7 @@ import { ExperienceExtractorService } from './experience-extractor.service';
 import { EvolutionVersionService } from './evolution-version.service';
 import { E4DistillationService } from './e4-distillation.service';
 import { CommonModule } from '../common/common.module';
+import { EvolutionCapabilityController } from '../gateway/evolution-capability.controller';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { CommonModule } from '../common/common.module';
     TenantModule,
     TypeOrmModule.forFeature([PlatformAiConfigEntity]),
   ],
+  controllers: [EvolutionCapabilityController],
   providers: [
     CaptureService,
     AggregatorService,
