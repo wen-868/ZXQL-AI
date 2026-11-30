@@ -18,6 +18,54 @@ export class AiLearningLogEntity {
   @Column({ name: 'tenant_id', type: 'varchar', length: 36, comment: '租户ID' })
   tenantId!: string;
 
+  @Index('idx_learning_tenant_user_signal')
+  @Column({
+    name: 'user_id',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+    comment: '员工/用户ID（可选，启用即双维隔离）',
+  })
+  userId!: string | null;
+
+  @Column({
+    name: 'signal_type',
+    type: 'varchar',
+    length: 32,
+    nullable: true,
+    comment: '事件信号：correction/adoption/rating/experience',
+  })
+  signalType!: string | null;
+
+  @Column({
+    name: 'score',
+    type: 'decimal',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+    comment: '评分（0-100，rating 信号用）',
+  })
+  score!: string | null;
+
+  @Column({
+    name: 'source_ref',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    comment: '事件来源引用（会话ID/记忆键/经验ID）',
+  })
+  sourceRef!: string | null;
+
+  @Index('idx_learning_dedup')
+  @Column({
+    name: 'dedup_key',
+    type: 'varchar',
+    length: 160,
+    nullable: true,
+    comment: '事件去重键（同键不重复回流）',
+  })
+  dedupKey!: string | null;
+
   @Column({
     name: 'exp_id',
     type: 'bigint',

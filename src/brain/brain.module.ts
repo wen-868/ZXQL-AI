@@ -45,6 +45,9 @@ import { AiLtmArchivalEntity } from '../database/entities/ai-ltm-archival.entity
 import { LongTermMemoryService } from './memory/long-term-memory.service';
 import { AiLearningLogEntity } from '../database/entities/ai-learning-log.entity';
 import { LearningService } from './learning/learning.service';
+import { LearningLoopService } from './learning/learning-loop.service';
+import { PersonalMemoryService } from './memory/personal-memory.service';
+import { AiLearningExperienceEntity } from '../database/entities/ai-learning-experience.entity';
 import { AiEvolutionEntity } from '../database/entities/ai-evolution.entity';
 import { EvolutionService } from './evolution/evolution.service';
 import { McpTokenEntity } from '../database/entities/mcp-token.entity';
@@ -78,6 +81,7 @@ import { ReportService } from './v2/report.service';
       AiLtmEpisodicEntity,
       AiLtmArchivalEntity,
       AiLearningLogEntity,
+      AiLearningExperienceEntity,
       AiEvolutionEntity,
       McpTokenEntity,
       AiSessionArchiveEntity,
@@ -112,7 +116,9 @@ import { ReportService } from './v2/report.service';
     ProviderRouterService,
     EvidenceLedgerService,
     LongTermMemoryService,
+    PersonalMemoryService,
     LearningService,
+    LearningLoopService,
     EvolutionService,
     PlannerService,
     SelfHealLoopService,
@@ -142,7 +148,9 @@ import { ReportService } from './v2/report.service';
     ProviderRouterService,
     EvidenceLedgerService,
     LongTermMemoryService,
+    PersonalMemoryService,
     LearningService,
+    LearningLoopService,
     EvolutionService,
     PlannerService,
     SelfHealLoopService,
