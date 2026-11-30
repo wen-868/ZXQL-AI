@@ -99,6 +99,43 @@ export class AiLtmProfileEntity {
   })
   expiresAt!: Date | null;
 
+  @Index('idx_ltm_profile_tenant_user_scope')
+  @Column({
+    name: 'scope',
+    type: 'varchar',
+    length: 32,
+    default: 'tenant',
+    comment: '作用域：personal/tenant/global',
+  })
+  scope!: string;
+
+  @Column({
+    name: 'confidence',
+    type: 'decimal',
+    precision: 3,
+    scale: 2,
+    nullable: true,
+    comment: '置信度 0.00-1.00',
+  })
+  confidence!: string | null;
+
+  @Column({
+    name: 'source_ref',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    comment: '事实来源引用（会话ID/事件ID）',
+  })
+  sourceRef!: string | null;
+
+  @Column({
+    name: 'extracted_at',
+    type: 'datetime',
+    nullable: true,
+    comment: '事实抽取时间',
+  })
+  extractedAt!: Date | null;
+
   @Column({
     name: 'created_at',
     type: 'datetime',
