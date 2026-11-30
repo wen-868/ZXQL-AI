@@ -83,6 +83,12 @@
 | 015 | t_ai_model_price（AI 分档单价：prompt/completion 元/千Token，按 provider+model+生效时间留痕；R101-AI-03 的单价来源，R101-AI-07） | 业务库 | ✅ 已建（015_ai_model_price.sql） |
 | 016 | t_ai_idempotency（写工具幂等键：`uk_ai_idempotency (tenant_id, tool_name, idem_key)` 唯一键 + `idx_ai_idempotency_cleanup` 清理索引；Redis SET NX 为前置闸门，本表为「至多一次落单」最终防线，R101-AI-21） | 业务库 | ✅ 已建（016_ai_idempotency.sql） |
 | 017 | t_ai_dead_letter（bestEffort 死信落库：`op` + `created_at` 索引，保留 30 天分批清理；`setDefaultDeadLetterSink` 生产注册端，R101-AI-22） | 业务库 | ✅ 已建（017_ai_dead_letter.sql） |
+| 027 | t_ai_capability_candidate / _version / _evaluation / _review / _binding / _audit（总台能力市场六表：候选→版本→评测→审核→绑定 + append-only 审计链；`uk_cap_candidate_tenant_key`、`uk_cap_version_candidate_ver`、`uk_cap_binding_scope` 三唯一键；spec_hash/dataset_hash 为 CHAR(64) 防篡改与口径漂移；AI-AGENT-CENTRAL-CAPABILITY-MARKET-01） | 业务库 | ✅ 已建（027_capability_market.sql） |
+
+> 注：本表清单在 018–026 期间未逐条补登（历史缺口，不追溯改写）。027 起恢复登记。
+> 桌面端（standalone）对应增量**本卡未交付**：`migrations-sqlite/**` 不在本卡 allowedPaths 内，
+> 按红线不越界写入；增量内容已在证据目录留档（`deferred-sqlite-007_capability_market.*`），
+> 待后继卡把 `migrations-sqlite/**` 纳入授权后落地。
 
 > ⚠️ **014 的顺序依赖（P0，R6）**：写入侧 `src/bridge/audit-logger.ts` 的 `upsertDailyUsage`
 > 用 `INSERT ... ON DUPLICATE KEY UPDATE` 汇总日用量，**去重能力完全依赖本迁移建立的唯一键**；
