@@ -46,6 +46,8 @@ import { PushGatewayService } from './push-gateway.service';
 import { VisionService } from '../providers/vision.service';
 import { VoiceService } from '../providers/voice.service';
 import { VoiceController } from './voice.controller';
+// AI-SESSION-ARCHIVE-MANAGEMENT-01：会话归档管理服务
+import { SessionArchiveService } from './session-archive.service';
 
 /**
  * Gateway 模块 — 对外接口层
@@ -97,7 +99,12 @@ import { VoiceController } from './voice.controller';
     LtmController,
     VoiceController,
   ],
-  providers: [PushGatewayService, VisionService, VoiceService],
+  providers: [
+    PushGatewayService,
+    VisionService,
+    VoiceService,
+    SessionArchiveService,
+  ],
   exports: [PushGatewayService],
 })
 export class GatewayModule {}

@@ -29,6 +29,7 @@ import {
   Logger,
   Optional,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -47,6 +48,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AI_DB_CONNECTION } from '../database/ai-db.module';
 import { AiSessionArchiveEntity } from '../database/entities/ai-session-archive.entity';
+import {
+  SessionArchiveService,
+  type SessionArchiveMutation,
+  type SessionArchiveView,
+} from './session-archive.service';
 import { MemoryManager } from '../brain/memory-manager.service';
 import { MetricsService } from '../common/metrics.service';
 import { RedisProvider } from '../common/redis.provider';
@@ -106,6 +112,7 @@ export class AdminController {
     private readonly aiConfigService: AiConfigService,
     @InjectRepository(AiSessionArchiveEntity)
     private readonly sessionArchiveRepo: Repository<AiSessionArchiveEntity>,
+    private readonly sessionArchiveService: SessionArchiveService,
     @Optional() private readonly dataSource?: DataSource,
     @Optional()
     @InjectDataSource(AI_DB_CONNECTION)
@@ -364,6 +371,8 @@ export class AdminController {
     @Query('tenantId') tenantId?: string,
     @Query('sessionId') sessionId?: string,
     @Query('limit') limit = '20',
+    @Query('includeDeleted') includeDeleted?: string,
+    @Query('archived') archived?: string,
   ): Promise<{
     total: number;
     items: AiSessionArchiveEntity[];
@@ -391,8 +400,113 @@ export class AdminController {
     if (sessionId) {
       qb.andWhere('a.session_id = :sessionId', { sessionId });
     }
+    // AI-SESSION-ARCHIVE-MANAGEMENT-01：软删默认隐藏（可显式 includeDeleted=1 查看），
+    // archived 过滤支持 true/false（不传 = 全部）。
+    const wantDeleted = includeDeleted === '1' || includeDeleted === 'true';
+    if (!wantDeleted) {
+      qb.andWhere('(a.deleted IS NULL OR a.deleted = 0)');
+    }
+    if (archived === '1' || archived === 'true') {
+      qb.andWhere('a.archived = 1');
+    } else if (archived === '0' || archived === 'false') {
+      qb.andWhere('(a.archived IS NULL OR a.archived = 0)');
+    }
     const [items, total] = await qb.getManyAndCount();
     return { total, items };
+  }
+
+  /**
+   * 会话归档详情
+   *
+   * GET /api/admin/session-archive/:sessionId?tenantId=&includeDeleted=
+   */
+  @Get('session-archive/:sessionId')
+  async sessionArchiveDetail(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Query('tenantId') tenantId?: string,
+    @Query('includeDeleted') includeDeleted?: string,
+  ): Promise<SessionArchiveView> {
+    const scopedTenantId = resolveAdminTenantId(req, tenantId);
+    return this.sessionArchiveService.get(scopedTenantId, sessionId, {
+      includeDeleted: includeDeleted === '1' || includeDeleted === 'true',
+    });
+  }
+
+  /**
+   * 会话归档
+   *
+   * POST /api/admin/session-archive/:sessionId/archive?tenantId=
+   */
+  @Post('session-archive/:sessionId/archive')
+  async archiveSession(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Query('tenantId') tenantId?: string,
+  ): Promise<SessionArchiveMutation> {
+    const scopedTenantId = resolveAdminTenantId(req, tenantId);
+    return this.sessionArchiveService.archive(scopedTenantId, sessionId);
+  }
+
+  /**
+   * 会话恢复（取消归档）
+   *
+   * POST /api/admin/session-archive/:sessionId/restore?tenantId=
+   */
+  @Post('session-archive/:sessionId/restore')
+  async restoreSession(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Query('tenantId') tenantId?: string,
+  ): Promise<SessionArchiveMutation> {
+    const scopedTenantId = resolveAdminTenantId(req, tenantId);
+    return this.sessionArchiveService.restore(scopedTenantId, sessionId);
+  }
+
+  /**
+   * 会话软删（可恢复，不物理删除）
+   *
+   * DELETE /api/admin/session-archive/:sessionId?tenantId=
+   */
+  @Delete('session-archive/:sessionId')
+  async deleteSession(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Query('tenantId') tenantId?: string,
+  ): Promise<SessionArchiveMutation> {
+    const scopedTenantId = resolveAdminTenantId(req, tenantId);
+    return this.sessionArchiveService.softDelete(scopedTenantId, sessionId);
+  }
+
+  /**
+   * 会话恢复删除
+   *
+   * POST /api/admin/session-archive/:sessionId/undelete?tenantId=
+   */
+  @Post('session-archive/:sessionId/undelete')
+  async undeleteSession(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Query('tenantId') tenantId?: string,
+  ): Promise<SessionArchiveMutation> {
+    const scopedTenantId = resolveAdminTenantId(req, tenantId);
+    return this.sessionArchiveService.undelete(scopedTenantId, sessionId);
+  }
+
+  /**
+   * 会话重命名
+   *
+   * PATCH /api/admin/session-archive/:sessionId?tenantId=  body: { title }
+   */
+  @Patch('session-archive/:sessionId')
+  async renameSession(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Body('title') title: unknown,
+    @Query('tenantId') tenantId?: string,
+  ): Promise<SessionArchiveMutation> {
+    const scopedTenantId = resolveAdminTenantId(req, tenantId);
+    return this.sessionArchiveService.rename(scopedTenantId, sessionId, title);
   }
 
   /**

@@ -76,6 +76,65 @@ export class AiSessionArchiveEntity {
   })
   endedAt!: Date | null;
 
+  /** 会话标题（可重命名；NULL 表示未命名，由前端按时间兜底显示） */
+  @Column({
+    name: 'title',
+    type: 'varchar',
+    length: 200,
+    nullable: true,
+    comment: '会话标题',
+  })
+  title!: string | null;
+
+  /** 是否已归档（0=未归档，1=已归档） */
+  @Column({
+    name: 'archived',
+    type: 'tinyint',
+    default: 0,
+    comment: '是否已归档（0/1）',
+  })
+  archived!: number;
+
+  /** 归档时间（NULL=未归档） */
+  @Column({
+    name: 'archived_at',
+    type: 'datetime',
+    precision: 3,
+    nullable: true,
+    comment: '归档时间',
+  })
+  archivedAt!: Date | null;
+
+  /** 是否已软删（0=未删，1=已软删；软删可恢复，不物理删） */
+  @Column({
+    name: 'deleted',
+    type: 'tinyint',
+    default: 0,
+    comment: '是否已软删（0/1）',
+  })
+  deleted!: number;
+
+  /** 软删时间（NULL=未删） */
+  @Column({
+    name: 'deleted_at',
+    type: 'datetime',
+    precision: 3,
+    nullable: true,
+    comment: '软删时间',
+  })
+  deletedAt!: Date | null;
+
+  /** 最后更新时间（重命名/归档/恢复/删除均刷新） */
+  @Column({
+    name: 'updated_at',
+    type: 'datetime',
+    precision: 3,
+    default: () => 'CURRENT_TIMESTAMP(3)',
+    onUpdate: 'CURRENT_TIMESTAMP(3)',
+    comment: '最后更新时间',
+  })
+  updatedAt!: Date;
+
   @Column({
     name: 'created_at',
     type: 'datetime',
