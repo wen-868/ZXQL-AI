@@ -158,6 +158,8 @@ import { ReportService } from './v2/report.service';
     AgentEngineService,
     V2HandleService,
     ReportService,
+    // AI-AGENT-CAPABILITY-DISTRIBUTION-01：知识层能力解析（知识规则域）
+    KnowledgeRulesService,
   ],
 })
 export class BrainModule {}

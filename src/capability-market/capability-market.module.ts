@@ -12,6 +12,8 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DatabaseModule } from '../database/database.module';
+// AI-AGENT-CAPABILITY-DISTRIBUTION-01：解析器依赖知识域与个人记忆
+import { BrainModule } from '../brain/brain.module';
 import { AiCapabilityCandidateEntity } from '../database/entities/ai-capability-candidate.entity';
 import { AiCapabilityVersionEntity } from '../database/entities/ai-capability-version.entity';
 import { AiCapabilityEvaluationEntity } from '../database/entities/ai-capability-evaluation.entity';
@@ -20,10 +22,15 @@ import { AiCapabilityBindingEntity } from '../database/entities/ai-capability-bi
 import { AiCapabilityAuditEntity } from '../database/entities/ai-capability-audit.entity';
 import { CapabilityMarketService } from './capability-market.service';
 import { CapabilityMarketController } from './capability-market.controller';
+// AI-AGENT-CAPABILITY-DISTRIBUTION-01：能力解析器
+import { CapabilityResolverService } from './capability-resolver.service';
+import { AiCapabilityResolutionEntity } from '../database/entities/ai-capability-resolution.entity';
 
 @Module({
   imports: [
     DatabaseModule,
+    // AI-AGENT-CAPABILITY-DISTRIBUTION-01：知识规则域 + 个人记忆能力偏好
+    BrainModule,
     TypeOrmModule.forFeature([
       AiCapabilityCandidateEntity,
       AiCapabilityVersionEntity,
@@ -31,10 +38,11 @@ import { CapabilityMarketController } from './capability-market.controller';
       AiCapabilityReviewEntity,
       AiCapabilityBindingEntity,
       AiCapabilityAuditEntity,
+      AiCapabilityResolutionEntity,
     ]),
   ],
   controllers: [CapabilityMarketController],
-  providers: [CapabilityMarketService],
-  exports: [CapabilityMarketService],
+  providers: [CapabilityMarketService, CapabilityResolverService],
+  exports: [CapabilityMarketService, CapabilityResolverService],
 })
 export class CapabilityMarketModule {}

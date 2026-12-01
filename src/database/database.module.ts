@@ -53,6 +53,8 @@ import { AiCapabilityEvaluationEntity } from './entities/ai-capability-evaluatio
 import { AiCapabilityReviewEntity } from './entities/ai-capability-review.entity';
 import { AiCapabilityBindingEntity } from './entities/ai-capability-binding.entity';
 import { AiCapabilityAuditEntity } from './entities/ai-capability-audit.entity';
+// AI-AGENT-CAPABILITY-DISTRIBUTION-01：能力解析审计快照（迁移 029）
+import { AiCapabilityResolutionEntity } from './entities/ai-capability-resolution.entity';
 import {
   ensureStandaloneDbDirectory,
   isStandaloneMode,
@@ -110,6 +112,8 @@ export const AI_ENTITIES = [
   AiCapabilityReviewEntity,
   AiCapabilityBindingEntity,
   AiCapabilityAuditEntity,
+  // AI-AGENT-CAPABILITY-DISTRIBUTION-01：能力解析审计（迁移 029）
+  AiCapabilityResolutionEntity,
 ];
 
 /**

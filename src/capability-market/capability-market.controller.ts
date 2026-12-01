@@ -56,6 +56,10 @@ import { CAPABILITY_VERSION_STATUSES } from '../database/entities/ai-capability-
 import { CAPABILITY_REVIEW_DECISIONS } from '../database/entities/ai-capability-review.entity';
 import { CAPABILITY_BIND_TYPES } from '../database/entities/ai-capability-binding.entity';
 import { CapabilityMarketService } from './capability-market.service';
+import {
+  CapabilityResolverService,
+  type CapabilityResolution,
+} from './capability-resolver.service';
 
 export class CreateCandidateDto {
   @IsString()
@@ -68,7 +72,7 @@ export class CreateCandidateDto {
   @IsString()
   description?: string;
 
-  @IsIn(CAPABILITY_SOURCE_KINDS as unknown as string[])
+  @IsIn(CAPABILITY_SOURCE_KINDS)
   sourceKind!: string;
 
   @IsOptional()
@@ -85,7 +89,7 @@ export class CreateCandidateDto {
 }
 
 export class TransitionCandidateDto {
-  @IsIn(CAPABILITY_CANDIDATE_STATUSES as unknown as string[])
+  @IsIn(CAPABILITY_CANDIDATE_STATUSES)
   status!: string;
 
   @IsOptional()
@@ -109,7 +113,7 @@ export class CreateVersionDto {
   spec!: Record<string, unknown>;
 
   @IsOptional()
-  @IsIn(CAPABILITY_SOURCE_KINDS as unknown as string[])
+  @IsIn(CAPABILITY_SOURCE_KINDS)
   sourceKind?: string;
 
   @IsOptional()
@@ -122,7 +126,7 @@ export class CreateVersionDto {
 }
 
 export class TransitionVersionDto {
-  @IsIn(CAPABILITY_VERSION_STATUSES as unknown as string[])
+  @IsIn(CAPABILITY_VERSION_STATUSES)
   status!: string;
 
   @IsOptional()
@@ -201,7 +205,7 @@ export class ReviewDto {
   @Min(1)
   evaluationId?: number;
 
-  @IsIn(CAPABILITY_REVIEW_DECISIONS as unknown as string[])
+  @IsIn(CAPABILITY_REVIEW_DECISIONS)
   decision!: string;
 
   @IsOptional()
@@ -222,7 +226,7 @@ export class BindDto {
   @Min(1)
   versionId!: number;
 
-  @IsIn(CAPABILITY_BIND_TYPES as unknown as string[])
+  @IsIn(CAPABILITY_BIND_TYPES)
   bindType!: string;
 
   @IsString()
@@ -236,7 +240,10 @@ export class BindDto {
 @UseGuards(AdminGuard)
 @Controller('admin/capability-market')
 export class CapabilityMarketController {
-  constructor(private readonly market: CapabilityMarketService) {}
+  constructor(
+    private readonly market: CapabilityMarketService,
+    private readonly resolver: CapabilityResolverService,
+  ) {}
 
   /** 从守卫身份取操作者（缺失即 403，防绕过守卫直调控制器方法） */
   private operatorOf(req: Request): { id: string; name: string } {
@@ -263,11 +270,12 @@ export class CapabilityMarketController {
     const tenantId = resolveAdminTenantId(req, dto.tenantId);
     const auditTraceId = this.market.newAuditTraceId();
     const operator = this.operatorOf(req);
-    const saved = await this.market.createCandidate(
-      tenantId,
-      dto,
-      { auditTraceId, operator, sourceKind: dto.sourceKind, sourceRef: dto.sourceRef ?? null },
-    );
+    const saved = await this.market.createCandidate(tenantId, dto, {
+      auditTraceId,
+      operator,
+      sourceKind: dto.sourceKind,
+      sourceRef: dto.sourceRef ?? null,
+    });
     return { auditTraceId, candidate: saved };
   }
 
@@ -338,11 +346,12 @@ export class CapabilityMarketController {
     const tenantId = resolveAdminTenantId(req, dto.tenantId);
     const auditTraceId = this.market.newAuditTraceId();
     const operator = this.operatorOf(req);
-    const saved = await this.market.createVersion(
-      tenantId,
-      dto,
-      { auditTraceId, operator, sourceKind: dto.sourceKind, sourceRef: dto.sourceRef ?? null },
-    );
+    const saved = await this.market.createVersion(tenantId, dto, {
+      auditTraceId,
+      operator,
+      sourceKind: dto.sourceKind,
+      sourceRef: dto.sourceRef ?? null,
+    });
     return { auditTraceId, version: saved };
   }
 
@@ -362,25 +371,32 @@ export class CapabilityMarketController {
     }
     const auditTraceId = this.market.newAuditTraceId();
     const operator = this.operatorOf(req);
-    const saved = await this.market.transitionVersion(tenantId, versionId, dto.status, {
-      auditTraceId,
-      operator,
-    });
+    const saved = await this.market.transitionVersion(
+      tenantId,
+      versionId,
+      dto.status,
+      {
+        auditTraceId,
+        operator,
+      },
+    );
     return { auditTraceId, version: saved };
   }
 
   // ─────────────────────── 评测 ───────────────────────
 
   @Post('evaluations')
-  async recordEvaluation(@Req() req: Request, @Body() dto: RecordEvaluationDto) {
+  async recordEvaluation(
+    @Req() req: Request,
+    @Body() dto: RecordEvaluationDto,
+  ) {
     const tenantId = resolveAdminTenantId(req, dto.tenantId);
     const auditTraceId = this.market.newAuditTraceId();
     const operator = this.operatorOf(req);
-    const saved = await this.market.recordEvaluation(
-      tenantId,
-      dto,
-      { auditTraceId, operator },
-    );
+    const saved = await this.market.recordEvaluation(tenantId, dto, {
+      auditTraceId,
+      operator,
+    });
     return { auditTraceId, evaluation: saved };
   }
 
@@ -455,6 +471,27 @@ export class CapabilityMarketController {
       bindTarget,
     );
     return { total: records.length, records };
+  }
+
+  /**
+   * 运行时能力解析（五层合并 + 审计快照）
+   *
+   * GET /api/admin/capability-market/resolve-capabilities?tenantId=&employeeId=&dryRun=
+   *
+   * 层次：中央(0) < 知识(5) < 租户(10) < 员工(20) < 记忆(30)；
+   * 返回合并后的能力清单、被禁用项、版本引用与跳过原因。
+   */
+  @Get('resolve-capabilities')
+  async resolveCapabilities(
+    @Req() req: Request,
+    @Query('tenantId') tenantId?: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('dryRun') dryRun?: string,
+  ): Promise<CapabilityResolution> {
+    const resolved = resolveAdminTenantId(req, tenantId);
+    return this.resolver.resolve(resolved, employeeId, {
+      dryRun: dryRun === '1' || dryRun === 'true',
+    });
   }
 
   // ─────────────────────── 审计链 ───────────────────────
