@@ -40,6 +40,8 @@ import { DatabaseModule } from '../database/database.module';
 import { AiDbModule } from '../database/ai-db.module';
 import { EvolutionModule } from '../evolution/evolution.module';
 import { CommonModule } from '../common/common.module';
+// AI-AGENT-CENTRAL-CAPABILITY-MARKET-01：总台能力市场（候选/版本/评测/审核/绑定 + 审计链）
+import { CapabilityMarketModule } from '../capability-market/capability-market.module';
 import { PushGatewayService } from './push-gateway.service';
 import { VisionService } from '../providers/vision.service';
 import { VoiceService } from '../providers/voice.service';
@@ -71,6 +73,7 @@ import { VoiceController } from './voice.controller';
     AiDbModule,
     EvolutionModule,
     CommonModule,
+    CapabilityMarketModule,
     ProvidersModule,
     ToolsModule,
     BridgeModule,
