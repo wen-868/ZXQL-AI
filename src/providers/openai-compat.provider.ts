@@ -27,7 +27,10 @@ import {
 } from './provider.interface';
 import { ProviderError } from './provider-error';
 import { degrade } from '../common/error-semantics';
-import { axiosEgressOptions } from '../common/outbound-target.guard';
+import {
+  assertStrictOutboundUrl,
+  axiosEgressOptions,
+} from '../common/outbound-target.guard';
 
 /** OpenAI 兼容请求体 */
 interface OpenAICompatRequestBody {
@@ -165,24 +168,25 @@ export class OpenAICompatProvider implements IModelProvider {
       `流式调用外部模型：model=${cfg.model}, messages=${messages.length}条`,
     );
 
+    const url = `${cfg.baseUrl}/chat/completions`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）—— 补连接期守卫盖不到的一层
+    // （IP 字面量在 Node 侧跳过 lookup ⇒ 连接期校验根本不触发）
+    // 本类按裁定⑧「外部模型库一律严格」，故恒定以 strict=true 预检。
+    assertStrictOutboundUrl(url, true);
     let response: AxiosResponse<Readable>;
     try {
-      response = await axios.post<Readable>(
-        `${cfg.baseUrl}/chat/completions`,
-        requestBody,
-        {
-          headers: this.buildHeaders(),
-          responseType: 'stream',
-          timeout: cfg.timeoutMs,
-          signal: options?.signal,
-          // R101-AI-04 / R101-AI-12：外部模型库**一律严格**（仅公网 HTTPS，
-          // 连接期校验 + 重定向校验 + 禁用代理）。
-          // ⚠️ 凌舟裁定⑧：本类不接受平台端点「只 WARN 不拒绝」的宽松口径 ——
-          // 平台端点宽松是给 `t_platform_ai_config.default_endpoint` 的过渡安排，
-          // 与外部模型库无关；若为此放宽，等于给外部模型库开 http:/内网口子。
-          ...axiosEgressOptions(true),
-        },
-      );
+      response = await axios.post<Readable>(url, requestBody, {
+        headers: this.buildHeaders(),
+        responseType: 'stream',
+        timeout: cfg.timeoutMs,
+        signal: options?.signal,
+        // R101-AI-04 / R101-AI-12：外部模型库**一律严格**（仅公网 HTTPS，
+        // 连接期校验 + 重定向校验 + 禁用代理）。
+        // ⚠️ 凌舟裁定⑧：本类不接受平台端点「只 WARN 不拒绝」的宽松口径 ——
+        // 平台端点宽松是给 `t_platform_ai_config.default_endpoint` 的过渡安排，
+        // 与外部模型库无关；若为此放宽，等于给外部模型库开 http:/内网口子。
+        ...axiosEgressOptions(true),
+      });
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       throw ProviderError.fromAxiosError(err, this.name);
@@ -318,19 +322,18 @@ export class OpenAICompatProvider implements IModelProvider {
       `非流式调用外部模型：model=${cfg.model}, messages=${messages.length}条`,
     );
 
+    const url = `${cfg.baseUrl}/chat/completions`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）
+    assertStrictOutboundUrl(url, true);
     let response: AxiosResponse<OpenAICompatResponse>;
     try {
-      response = await axios.post<OpenAICompatResponse>(
-        `${cfg.baseUrl}/chat/completions`,
-        requestBody,
-        {
-          headers: this.buildHeaders(),
-          timeout: cfg.timeoutMs,
-          signal: options?.signal,
-          // R101-AI-04 / R101-AI-12：外部模型库**一律严格**（含禁用代理，见裁定⑧说明）
-          ...axiosEgressOptions(true),
-        },
-      );
+      response = await axios.post<OpenAICompatResponse>(url, requestBody, {
+        headers: this.buildHeaders(),
+        timeout: cfg.timeoutMs,
+        signal: options?.signal,
+        // R101-AI-04 / R101-AI-12：外部模型库**一律严格**（含禁用代理，见裁定⑧说明）
+        ...axiosEgressOptions(true),
+      });
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       throw ProviderError.fromAxiosError(err, this.name);

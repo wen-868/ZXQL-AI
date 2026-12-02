@@ -18,7 +18,10 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThanOrEqual, Repository } from 'typeorm';
 import axios from 'axios';
-import { axiosEgressOptions } from '../common/outbound-target.guard';
+import {
+  assertStrictOutboundUrl,
+  axiosEgressOptions,
+} from '../common/outbound-target.guard';
 import { AiSampleEntity } from '../database/entities/ai-sample.entity';
 import { AI_DB_CONNECTION } from '../database/ai-db.module';
 
@@ -213,9 +216,14 @@ export class E4DistillationService {
     // 4. Ollama create API（P2 修复 2026-10-04：加超时上限——base model
     // 需拉取时 create 可能挂起数分钟，无超时会占死管理端请求并可能被
     // 并发重试放大成多次 create）
+    const url = `${ollamaBase}/api/create`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）
+    // OLLAMA_STRICT_EGRESS=false ⇒ 本行是 no-op，请求行为与改动前完全一致
+    // （保留「将来翻转常量即自动获得完整守卫」的约定）
+    assertStrictOutboundUrl(url, OLLAMA_STRICT_EGRESS);
     try {
       const res = await axios.post<string>(
-        `${ollamaBase}/api/create`,
+        url,
         { model: modelName, modelfile, stream: false },
         {
           headers: { 'Content-Type': 'application/json' },

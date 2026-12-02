@@ -12,7 +12,10 @@ import {
   ToolCall,
 } from './provider.interface';
 import { ProviderError } from './provider-error';
-import { axiosEgressOptions } from '../common/outbound-target.guard';
+import {
+  assertStrictOutboundUrl,
+  axiosEgressOptions,
+} from '../common/outbound-target.guard';
 
 /**
  * Ollama Provider（本地模型，OpenAI 兼容协议）
@@ -162,20 +165,20 @@ export class OllamaProvider implements IModelProvider {
       `流式调用 Ollama：model=${cfg.model}, messages=${messages.length}条`,
     );
 
+    const url = `${cfg.baseUrl}/chat/completions`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）—— 补连接期守卫盖不到的一层
+    // ⚠️ non-strict（本机 Ollama 默认 http://127.0.0.1:11434）直接返回，行为不变
+    assertStrictOutboundUrl(url, cfg.strictEgress);
     let response: AxiosResponse<Readable>;
     try {
-      response = await axios.post<Readable>(
-        `${cfg.baseUrl}/chat/completions`,
-        requestBody,
-        {
-          headers: { 'Content-Type': 'application/json' },
-          responseType: 'stream',
-          timeout: cfg.timeoutMs,
-          signal: options?.signal,
-          // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）
-          ...axiosEgressOptions(cfg.strictEgress),
-        },
-      );
+      response = await axios.post<Readable>(url, requestBody, {
+        headers: { 'Content-Type': 'application/json' },
+        responseType: 'stream',
+        timeout: cfg.timeoutMs,
+        signal: options?.signal,
+        // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）
+        ...axiosEgressOptions(cfg.strictEgress),
+      });
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       throw ProviderError.fromAxiosError(err, this.name);
@@ -280,18 +283,17 @@ export class OllamaProvider implements IModelProvider {
     if (options?.tools && options.tools.length > 0) {
       requestBody.tools = options.tools;
     }
+    const url = `${cfg.baseUrl}/chat/completions`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）
+    assertStrictOutboundUrl(url, cfg.strictEgress);
     try {
-      const resp = await axios.post<OllamaChatResponse>(
-        `${cfg.baseUrl}/chat/completions`,
-        requestBody,
-        {
-          headers: { 'Content-Type': 'application/json' },
-          timeout: cfg.timeoutMs,
-          signal: options?.signal,
-          // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）
-          ...axiosEgressOptions(cfg.strictEgress),
-        },
-      );
+      const resp = await axios.post<OllamaChatResponse>(url, requestBody, {
+        headers: { 'Content-Type': 'application/json' },
+        timeout: cfg.timeoutMs,
+        signal: options?.signal,
+        // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）
+        ...axiosEgressOptions(cfg.strictEgress),
+      });
       const choice = resp.data.choices?.[0];
       if (!choice) {
         throw new ProviderError('Ollama 返回空响应', 502, this.name);
@@ -324,9 +326,12 @@ export class OllamaProvider implements IModelProvider {
    */
   async embedding(text: string): Promise<number[]> {
     const cfg = this.config;
+    const url = `${cfg.baseUrl}/embeddings`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）
+    assertStrictOutboundUrl(url, cfg.strictEgress);
     try {
       const resp = await axios.post<OllamaEmbeddingResponse>(
-        `${cfg.baseUrl}/embeddings`,
+        url,
         { model: cfg.model, input: text },
         {
           headers: { 'Content-Type': 'application/json' },
@@ -352,8 +357,11 @@ export class OllamaProvider implements IModelProvider {
   async testConnection(): Promise<ConnectionTestResult> {
     const cfg = this.config;
     const start = Date.now();
+    const url = `${cfg.baseUrl}/models`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）
+    assertStrictOutboundUrl(url, cfg.strictEgress);
     try {
-      await axios.get(`${cfg.baseUrl}/models`, {
+      await axios.get(url, {
         headers: { 'Content-Type': 'application/json' },
         timeout: Math.min(cfg.timeoutMs, 8000),
         // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）

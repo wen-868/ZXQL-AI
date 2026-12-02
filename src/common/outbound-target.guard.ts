@@ -28,6 +28,17 @@
  *   3. 连接期（各 Provider 的 axios `lookup` / `beforeRedirect`）—— 规则 c/d
  *      在真正建连的那次解析上生效（strict 出站直连，不走代理）
  *
+ * R101-AI-48 补齐的第四类：
+ *   4. 运行期 URL 预检（`assertStrictOutboundUrl`）—— 规则 a/b/c（同步）
+ *      为什么必须补：连接期守卫有两处天然空窗 ——
+ *        ① Node 对 **IP 字面量跳过 lookup** ⇒ `http://169.254.169.254/…` 这类
+ *           目标根本不触发连接期校验；
+ *        ② `beforeRedirect` 只在重定向时触发，首请求不触发。
+ *      加上规则 a/b/c 此前**只在入库时校验**（write-time）⇒ 端点来自
+ *      「守卫上线前的存量数据 / 直接改库 / 未过校验的来源」时，strict 出站
+ *      可直达内网与云元数据服务。故运行期必须再收一次口。
+ *      ⚠️ 仅 strict 口径生效；non-strict 直接返回（本机 Ollama 反例基线）。
+ *
  * 拒绝一律抛 BadRequestException（HTTP 400 + 明确文案），不静默放行、不只 log。
  *
  * 负责人: 阿坚 | 创建日期: 2026-10-09
@@ -250,6 +261,32 @@ export function axiosEgressOptions(strict: boolean | undefined): {
     // 见上方说明：不禁代理则连接期守卫失效（R101-AI-12 P0）
     proxy: false,
   };
+}
+
+/**
+ * R101-AI-48：strict 出站**运行期 URL 预检**（规则 a/b/c，同步）
+ *
+ * 补的是「连接期守卫盖不到」的那一层（详见文件头说明），不是另起一套判定：
+ * 直接复用入库侧同一个 `assertAllowedOutboundUrl`（external-model.service.ts:320
+ * 的既有约定「复用同一守卫，不另写第二套判定」）。
+ *
+ * 用法：在发起 axios 请求**之前**调用，传入本次请求的完整 URL。
+ * ⚠️ 必须放在 Provider 的 `try { axios.post(...) } catch` **之外**：
+ *     否则 400 语义会被 `ProviderError.fromAxiosError` 吞成 503「网络错误」。
+ *
+ * @param url    本次请求的完整 URL（含 path，scheme/host 判定与 baseUrl 一致）
+ * @param strict 该请求的 strict 口径；**非 true 一律直接返回**（行为零改动）
+ *
+ * @throws BadRequestException（400）仅公网 HTTPS 口径被违反时
+ */
+export function assertStrictOutboundUrl(
+  url: string,
+  strict: boolean | undefined,
+): void {
+  if (strict !== true) {
+    return;
+  }
+  assertAllowedOutboundUrl(url);
 }
 
 /** 是否为受限网段的 IP 字面量（域名返回 false） */

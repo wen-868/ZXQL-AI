@@ -14,7 +14,10 @@ import {
 } from './provider.interface';
 import { ProviderError } from './provider-error';
 import { degrade } from '../common/error-semantics';
-import { axiosEgressOptions } from '../common/outbound-target.guard';
+import {
+  assertStrictOutboundUrl,
+  axiosEgressOptions,
+} from '../common/outbound-target.guard';
 
 /**
  * DeepSeek Provider 配置（运行时实际使用的配置）
@@ -214,20 +217,20 @@ export class DeepSeekProvider implements IModelProvider {
       `流式调用 DeepSeek：model=${cfg.model}, messages=${messages.length}条`,
     );
 
+    const url = `${cfg.baseUrl}/v1/chat/completions`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）—— 补连接期守卫盖不到的一层
+    // （IP 字面量在 Node 侧跳过 lookup ⇒ 连接期校验根本不触发）
+    assertStrictOutboundUrl(url, cfg.strictEgress);
     let response: AxiosResponse<Readable>;
     try {
-      response = await axios.post<Readable>(
-        `${cfg.baseUrl}/v1/chat/completions`,
-        requestBody,
-        {
-          headers: this.buildHeaders(),
-          responseType: 'stream',
-          timeout: cfg.timeoutMs,
-          signal: options?.signal,
-          // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）
-          ...axiosEgressOptions(cfg.strictEgress),
-        },
-      );
+      response = await axios.post<Readable>(url, requestBody, {
+        headers: this.buildHeaders(),
+        responseType: 'stream',
+        timeout: cfg.timeoutMs,
+        signal: options?.signal,
+        // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）
+        ...axiosEgressOptions(cfg.strictEgress),
+      });
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       throw ProviderError.fromAxiosError(err, this.name);
@@ -378,19 +381,18 @@ export class DeepSeekProvider implements IModelProvider {
       `非流式调用 DeepSeek：model=${cfg.model}, messages=${messages.length}条`,
     );
 
+    const url = `${cfg.baseUrl}/v1/chat/completions`;
+    // R101-AI-48：运行期 URL 预检（规则 a/b/c）
+    assertStrictOutboundUrl(url, cfg.strictEgress);
     let response: AxiosResponse<DeepSeekChatResponse>;
     try {
-      response = await axios.post<DeepSeekChatResponse>(
-        `${cfg.baseUrl}/v1/chat/completions`,
-        requestBody,
-        {
-          headers: this.buildHeaders(),
-          timeout: cfg.timeoutMs,
-          signal: options?.signal,
-          // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）
-          ...axiosEgressOptions(cfg.strictEgress),
-        },
-      );
+      response = await axios.post<DeepSeekChatResponse>(url, requestBody, {
+        headers: this.buildHeaders(),
+        timeout: cfg.timeoutMs,
+        signal: options?.signal,
+        // R101-AI-08：商家可写端点 ⇒ 连接期同源校验（仅公网 HTTPS）
+        ...axiosEgressOptions(cfg.strictEgress),
+      });
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       throw ProviderError.fromAxiosError(err, this.name);
