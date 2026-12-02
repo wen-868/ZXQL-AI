@@ -1,79 +1,156 @@
 /**
- * E4DistillationService — E4 本地训练的就绪度评估、数据集导出与蒸馏执行
+ * E4DistillationService — E4 就绪度评估、样本导出与 Agent 能力包候选生成
  *
- * 依据：权威文档 26 章 E4 触发阈值——同 task_type 的 ai_sample ≥ 50 条且
- * quality ≥ 4（5 分制）。完整权重微调属服务器设施侧；本服务负责工程侧三件事：
- * 1. readiness：按 taskType 统计 quality≥4 样本量与平均质量，给出是否达到
- *    E4 训练阈值的看板数据；
- * 2. exportDataset：把达标样本导出为 JSONL 训练集（messages 格式，可直接
- *    供 Ollama/LLaMA-Factory 等离线微调管线消费）；
- * 3. train（提示词蒸馏）：把达标样本蒸馏成 Ollama 专用模型（Modelfile
- *    内置蒸馏指令 + 少量示例），经 Ollama create API 生成可路由的新模型。
- *    权重级微调不在本层——本层产出的是"开箱可用的岗位特化模型"。
+ * 2026-11-29（AI-AGENT-E4-LEGACY-ALIGN-01）：
+ * - 旧模型文件生成路径整体下线，train() 只返回 deprecated；
+ * - 新路径 produceCapabilityCandidate() 从达标样本确定性生成可审核的 Agent 能力包候选
+ *   （prompt_rule / few_shot_pack / tool_policy / workflow_policy / memory_policy / knowledge_rule），
+ *   以 staged 状态落 ai_db.ai_evolution_version，评测状态固定 pending_review，人工确认前不得激活；
+ * - 外部模型保持只读；本服务不调用任何模型训练/微调端点，不生成模型权重或模型定义文件。
  *
- * 负责人: AI底座 | 创建日期: 2026-09-05
+ * 负责人: AI底座 | 创建日期: 2026-09-05 | 更新: 2026-11-29
  */
+import { createHash } from 'crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThanOrEqual, Repository } from 'typeorm';
-import axios from 'axios';
-import {
-  assertStrictOutboundUrl,
-  axiosEgressOptions,
-} from '../common/outbound-target.guard';
 import { AiSampleEntity } from '../database/entities/ai-sample.entity';
+import { AiEvolutionVersionEntity } from '../database/entities/ai-evolution-version.entity';
 import { AI_DB_CONNECTION } from '../database/ai-db.module';
 
-/**
- * Ollama 出站守卫口径（2026-10-22 审查 F-2）
- *
- * 🔴 必须与 `src/providers/ollama.provider.ts` 的 `strictEgress: false` 保持一致：
- *    OLLAMA_BASE_URL 默认 `http://127.0.0.1:11434`，是**本地/内网自建服务**。
- *    strict 口径只放行公网 HTTPS ⇒ 挂上去会直接拒掉 127.0.0.1，蒸馏功能全挂。
- *    由于信任边界只有「商家可写 api_endpoint / 外部模型库」才置 strict（见
- *    outbound-target.guard.ts 的 axiosEgressOptions 说明），故此处为 false
- *    ⇒ axiosEgressOptions 返回空对象，请求行为与改动前**完全一致**（不挂
- *    lookup 守卫、不禁用环境代理）。
- *
- * 将来若 OLLAMA_BASE_URL 变为商家可写端点 ⇒ 只需把本常量改为 true 即自动获得守卫。
- */
-const OLLAMA_STRICT_EGRESS = false;
-
-/**
- * 缺省租户：与AiDbController 其他端点（this.tenantContext.getData()?.tenantId ?? 'default'）
- * 保持一致。⚠ 多租户隔离依赖调用方显式传 tenantId，缺省值只应在无租户上下文（本地/单租户）时命中。
- */
+/** 缺省租户：与 AiDbController 既有口径一致。 */
 export const DEFAULT_TENANT_ID = 'default';
 
 /** E4 训练触发阈值（权威文档 26 章） */
 export const E4_MIN_SAMPLES = 50;
 export const E4_MIN_QUALITY = 4;
-/** force 试跑时的最小可用样本数（与门控阈值不同：force 把门槛从 50 降到 10） */
+/** 试跑/候选生成的最小可用样本数（force 门槛 10） */
 export const E4_FORCE_MIN_SAMPLES = 10;
-/** 训练集实际使用的样本条数（写入 Modelfile 的示例） */
+/** few_shot_pack 最多内嵌样本数 */
 const E4_EXAMPLE_COUNT = 8;
-/** Ollama create 超时上限（毫秒）——防止 base model 拉取时请求无限挂起 */
-export const E4_TRAIN_TIMEOUT_MS = 120_000;
-/** taskType 允许的字符集：与 ai_sample.task_type VARCHAR(64) 对齐，留一位给模型名后缀拼接 */
+
+/** taskType 允许的字符集：与 ai_sample.task_type VARCHAR(64) 对齐 */
 const TASK_TYPE_RE = /^[\w.-]{1,60}$/;
-/**
- * baseModel 允许的字符集：Ollama 官方模型名形如 `qwen2.5:7b` / `llama3.1:8b-instruct-q4_0`。
- * 严禁换行——Modelfile 是逐行指令格式，换行即可注入 PARAMETER/TEMPLATE/ADAPTER，
- * 而 ADAPTER/FROM 可指向宿主机任意路径，等价于文件读取原语（见踩坑日志 [44]）。
- */
-const BASE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/** 六类 Agent 能力包候选（顺序固定，便于审核清单比对） */
+export const CAPABILITY_KINDS = [
+  'prompt_rule',
+  'few_shot_pack',
+  'tool_policy',
+  'workflow_policy',
+  'memory_policy',
+  'knowledge_rule',
+] as const;
+export type CapabilityKind = (typeof CAPABILITY_KINDS)[number];
+
+/** 旧端点弃用码与替代端点 */
+export const E4_LEGACY_TRAIN_DEPRECATED =
+  'E4_LEGACY_MODEL_GENERATION_DEPRECATED';
+export const E4_CAPABILITY_REPLACEMENT =
+  'POST /api/admin/evolution/e4/capability-candidates';
 
 /** 单个 taskType 的 E4 就绪度 */
 export interface E4ReadinessItem {
   taskType: string;
-  /** quality≥4 的样本数 */
   qualifiedSamples: number;
-  /** 全部样本的平均质量（1-5） */
+  totalSamples: number;
   avgQuality: number;
-  /** 是否达到 E4 训练阈值 */
   ready: boolean;
+  remaining: number;
 }
+
+/** 单类能力包内容 */
+export interface CapabilityBlock {
+  kind: CapabilityKind;
+  content: string;
+  source: string;
+  sampleRefs: string[];
+}
+
+/** 去实例化（PII/注入痕迹）检查报告 */
+export interface DeinstantiationReport {
+  checked: true;
+  redactions: number;
+  redactedFields: string[];
+  injectionHits: number;
+  passed: true;
+}
+
+/** Agent 能力包候选（可审核，不含模型文件/权重） */
+export interface AgentCapabilityCandidate {
+  candidateId?: string;
+  taskType: string;
+  tenantId: string;
+  artifact: string;
+  version: string;
+  kinds: CapabilityKind[];
+  capabilities: CapabilityBlock[];
+  source: {
+    kind: 'ai_sample';
+    tenantId: string;
+    taskType: string;
+    query: string;
+  };
+  samples: {
+    count: number;
+    used: number;
+    refs: Array<{ id: string; promptHash: string; quality: number }>;
+  };
+  deinstantiation: DeinstantiationReport;
+  risk: {
+    level: 'low' | 'medium' | 'high';
+    reasons: string[];
+    requiresHumanReview: true;
+  };
+  evaluation: {
+    status: 'pending_review';
+    regressionAccuracy: null;
+    evaluatedAt: null;
+  };
+  review: {
+    status: 'staged';
+    activation: 'manual_only';
+    submittedBy: string;
+    dbId?: number;
+    approvedBy?: string | null;
+  };
+  createdAt: string;
+}
+
+/** 旧端点返回值（明确 deprecated，不再生成模型） */
+export interface E4DeprecatedResult {
+  ok: false;
+  deprecated: true;
+  code: typeof E4_LEGACY_TRAIN_DEPRECATED;
+  replacement: typeof E4_CAPABILITY_REPLACEMENT;
+  message: string;
+}
+
+/** 新端点返回值 */
+export interface CapabilityCandidateResult {
+  ok: boolean;
+  deprecated?: false;
+  candidateId?: string;
+  artifact?: string;
+  version?: string;
+  candidate?: AgentCapabilityCandidate;
+  message: string;
+}
+
+/** 疑似个人信息形态（去实例化检查；命中即替换为占位符，不写入候选正文） */
+const PII_PATTERNS: Array<{ name: string; re: RegExp }> = [
+  { name: 'mobile', re: /1[3-9]\d{9}/g },
+  {
+    name: 'email',
+    re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
+  },
+  { name: 'id_card', re: /\b\d{17}[\dXx]\b/g },
+  { name: 'bank_card', re: /\b\d{16,19}\b/g },
+];
+
+/** 注入痕迹（只登记风险，不执行任何指令） */
+const INJECTION_RE = /ADAPTER\s|FROM\s|ignore\s+previous|system\s*prompt/i;
 
 @Injectable()
 export class E4DistillationService {
@@ -81,192 +158,31 @@ export class E4DistillationService {
     @InjectRepository(AiSampleEntity, AI_DB_CONNECTION)
     private readonly sampleRepo: Repository<AiSampleEntity>,
     private readonly configService: ConfigService,
+    @InjectRepository(AiEvolutionVersionEntity, AI_DB_CONNECTION)
+    private readonly candidateRepo: Repository<AiEvolutionVersionEntity>,
   ) {}
 
   /**
-   * E4 提示词蒸馏（提示词蒸馏：样本 → Ollama 专用模型）
+   * 旧 E4 模型生成端点（POST /api/admin/ai-db/e4/train）的唯一实现。
    *
-   * 流程：
-   * 1. 就绪门控：该 taskType 的 quality≥4 样本 ≥ E4_MIN_SAMPLES 才允许
-   *    （force=true 可跳过，供试跑验收）；
-   * 2. 拉取达标样本（≤100 条），蒸馏为 SYSTEM 指令（口径与风格提炼）
-   *    + 少量 MESSAGE 示例，拼装 Modelfile；
-   * 3. 经 Ollama create API（POST /api/create）生成专用模型——产出
-   *    "开箱可用的岗位特化模型"，模型名随 taskType 带日期后缀；
-   * 4. Ollama 不可达时返回失败（不抛异常，调用方给出可读提示）。
-   *
-   * 权重级微调（真 LoRA/GGUF 训练）不在本层——那是设施侧的离线管线，
-   * 本层的产出物是"即时可用的蒸馏模型"。
+   * 保留签名以兼容既有控制器与租户解析，但不再读样本、不再发任何出站请求、不再
+   * 生成模型文件；始终返回 deprecated 与替代端点。
    */
-  async train(
-    taskType: string,
-    options: { force?: boolean; baseModel?: string; tenantId?: string } = {},
-  ): Promise<{
-    ok: boolean;
-    modelName?: string;
-    samples?: number;
-    message: string;
-  }> {
-    // 0. 入参校验（Modelfile 是逐行指令格式，任何未校验的换行都能注入新指令）
-    const task = (taskType ?? '').trim();
-    if (!task) {
-      return { ok: false, message: 'taskType 不能为空' };
-    }
-    if (!TASK_TYPE_RE.test(task)) {
-      return {
-        ok: false,
-        message: `taskType 含非法字符（仅允许字母数字与 _ . -，≤60 字符）：${task.slice(0, 40)}`,
-      };
-    }
-    const tenantId = options.tenantId ?? DEFAULT_TENANT_ID;
-    const base =
-      options.baseModel ??
-      this.configService.get<string>('OLLAMA_MODEL', 'qwen2.5:7b');
-    if (!BASE_MODEL_RE.test(base)) {
-      return {
-        ok: false,
-        message: `baseModel 非法（仅允许字母数字与 _ . : - ，≤128 字符）：${base.slice(0, 40)}`,
-      };
-    }
-    const ollamaBase = this.configService.get<string>(
-      'OLLAMA_BASE_URL',
-      'http://127.0.0.1:11434',
-    );
+  train(\r\n    _taskType: string,\r\n    _options: { force?: boolean; baseModel?: string; tenantId?: string } = {},\r\n  ): Promise<E4DeprecatedResult> {\r\n    return Promise.resolve({
+      ok: false,
+      deprecated: true,
+      code: E4_LEGACY_TRAIN_DEPRECATED,
+      replacement: E4_CAPABILITY_REPLACEMENT,
+      message:
+        '旧模型生成路径已下线（deprecated），不会生成模型文件；请改用 Agent 能力包候选生成端点，候选须人工审核后才能生效',
+    });
 
-    // 1. 就绪门控
-    const readiness = (await this.readiness(tenantId)).find(
-      (r) => r.taskType === task,
-    );
-    if (!options.force && (!readiness || !readiness.ready)) {
-      // P3 修复（2026-10-04）：文案带上平均质量与门槛差距——此前只提条数，
-      // avgQuality 不达标时用户按文案补数量也过不了门，排查误导
-      const avgGap =
-        readiness && readiness.avgQuality < E4_MIN_QUALITY
-          ? `，当前平均质量 ${readiness.avgQuality}（需 ≥${E4_MIN_QUALITY}）`
-          : '';
-      return {
-        ok: false,
-        message: `E4 训练门控未通过：${task} 需 ≥${E4_MIN_SAMPLES} 条 quality≥${E4_MIN_QUALITY} 样本（当前 ${
-          readiness?.qualifiedSamples ?? 0
-        } 条${avgGap}），可用 readiness 看板跟进积累进度`,
-      };
-    }
-
-    // 2. 数据集
-    const dataset = await this.exportDataset(task, 100, tenantId);
-    if (dataset.count < E4_FORCE_MIN_SAMPLES) {
-      return {
-        ok: false,
-        message: `有效样本不足（${dataset.count}/${E4_FORCE_MIN_SAMPLES}，需≥${E4_FORCE_MIN_SAMPLES} 条 JSON 格式样本），先通过评分回流积累`,
-      };
-    }
-    const parsed = dataset.jsonl
-      .split('\n')
-      .map((l) => {
-        try {
-          const m = JSON.parse(l) as {
-            messages: Array<{ role: string; content: string }>;
-          };
-          return m.messages;
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean) as Array<Array<{ role: string; content: string }>>;
-    // 以实际可解析条数为准再判一次：count 统计的是 JSONL 行数，
-    // 若解析失败会静默少样本，用它训练等于拿残缺数据集冒充达标
-    if (parsed.length < E4_FORCE_MIN_SAMPLES) {
-      return {
-        ok: false,
-        message: `可解析样本不足（${parsed.length}/${E4_FORCE_MIN_SAMPLES}，共 ${dataset.count} 行 JSON 格式异常），请检查样本内容`,
-      };
-    }
-
-    // 3. 蒸馏指令（从样本提炼的口径——MVP 以第一类共性开场 + 示例内嵌）
-    // MESSAGE 行清洗（P3 修复 2026-10-04）：剔除控制字符并折叠换行——
-    // JSON.stringify 转义依赖 Ollama 解析恰好兼容，含控制字符/裸换行的
-    // 样本可能导致 create 解析失败或转义字面量残留
-    const clean = (s: string) =>
-      s
-        // 此处控制字符正是要剔除的目标，no-control-regex 误报（行内豁免）
-        // eslint-disable-next-line no-control-regex
-        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-        .replace(/\\+$/g, '')
-        .replace(/\n+/g, ' ');
-    const examples = parsed
-      .slice(0, E4_EXAMPLE_COUNT)
-      .map(
-        (m) =>
-          `MESSAGE user ${JSON.stringify(clean(m[0]?.content ?? ''))}\nMESSAGE assistant ${JSON.stringify(
-            clean(m[1]?.content ?? ''),
-          )}`,
-      )
-      .join('\n');
-    // 模型名：加时分秒，避免同日重训静默覆盖已投产的模型（Ollama create 覆盖且无版本记录）
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
-    const modelName = `zhixiang-${task
-      .replace(/[^a-z0-9]/gi, '_')
-      .toLowerCase()}-${stamp}`;
-    const modelfile =
-      `FROM ${base}\n` +
-      `SYSTEM """你是智享全链的岗位特化助手，专精「${task}」类任务。` +
-      `以下是从历史高质量任务中蒸馏的口径与示例，回答时保持一致的风格与字段口径。"""\n` +
-      examples;
-
-    // 4. Ollama create API（P2 修复 2026-10-04：加超时上限——base model
-    // 需拉取时 create 可能挂起数分钟，无超时会占死管理端请求并可能被
-    // 并发重试放大成多次 create）
-    const url = `${ollamaBase}/api/create`;
-    // R101-AI-48：运行期 URL 预检（规则 a/b/c）
-    // OLLAMA_STRICT_EGRESS=false ⇒ 本行是 no-op，请求行为与改动前完全一致
-    // （保留「将来翻转常量即自动获得完整守卫」的约定）
-    assertStrictOutboundUrl(url, OLLAMA_STRICT_EGRESS);
-    try {
-      const res = await axios.post<string>(
-        url,
-        { model: modelName, modelfile, stream: false },
-        {
-          headers: { 'Content-Type': 'application/json' },
-          // 与改动前 fetch 语义对齐：fetch 对 4xx/5xx 不抛错，交下方 status 分支
-          // ⇒ 这里同样不让 axios 因非 2xx 抛错，以保留原「HTTP xxx」文案结构
-          validateStatus: () => true,
-          // 原实现用 res.text() 取原始响应体，等价口径
-          responseType: 'text',
-          // 取代 AbortSignal.timeout(E4_TRAIN_TIMEOUT_MS)：同为「总耗时上限」
-          timeout: E4_TRAIN_TIMEOUT_MS,
-          // 口径见 OLLAMA_STRICT_EGRESS 注释（false ⇒ 空对象，行为不变）
-          ...axiosEgressOptions(OLLAMA_STRICT_EGRESS),
-        },
-      );
-      if (res.status < 200 || res.status >= 300) {
-        return {
-          ok: false,
-          message: `Ollama create 失败（HTTP ${res.status}）：${String(res.data ?? '').slice(0, 200)}`,
-        };
-      }
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      return {
-        ok: false,
-        message: `Ollama 不可达或超时（${ollamaBase}，上限 ${Math.round(
-          E4_TRAIN_TIMEOUT_MS / 1000,
-        )}s）：${detail}。请确认 Ollama 服务已启动、base model 已拉取后再试`,
-      };
-    }
-
-    return {
-      ok: true,
-      modelName,
-      samples: parsed.length,
-      message: `蒸馏模型已生成：${modelName}（样本 ${parsed.length} 条），请在"模型接入"页注册为外部模型后即可路由使用`,
-    };
   }
 
   /**
-   * E4 就绪度看板：按 taskType 统计 quality≥4 样本量、总样本量、平均质量
+   * E4 就绪度看板：按 taskType 统计 quality≥4 样本量、总样本量、平均质量。
    *
-   * ⚠ 必须按 tenantId 过滤：ai_sample 是全租户共表，不加租户条件会让 A 租户的
-   * 样本量把B 租户顶成 ready，且经 train() 复用为门控后会导致跨租户串样本。
+   * 必须按 tenantId 过滤：ai_sample 是全租户共表，缺租户条件会串样本。
    */
   async readiness(tenantId?: string): Promise<E4ReadinessItem[]> {
     const tid = tenantId ?? DEFAULT_TENANT_ID;
@@ -305,19 +221,21 @@ export class E4DistillationService {
   }
 
   /**
-   * 导出 JSONL 训练集（quality≥4 且 prompt/completion 齐备的样本）
+   * 导出 JSONL 训练集（quality≥4 且 prompt/completion 齐备的样本）。
    *
-   * 训练集卫生：同 prompt 去重（重复样本会让微调过拟合到措辞）、
-   * prompt 过短（<4 字符）剔除；格式为 messages：
-   * {"messages":[{"role":"user","content":"..."},{"role":"assistant","content":"..."}]}
+   * 这是只读数据视图，不生成模型；额外返回 sampleRefs 供能力包候选标注来源。
    */
   async exportDataset(
     taskType: string,
     limit = 500,
     tenantId?: string,
-  ): Promise<{ taskType: string; count: number; jsonl: string }> {
+  ): Promise<{
+    taskType: string;
+    count: number;
+    jsonl: string;
+    sampleRefs: Array<{ id: string; promptHash: string; quality: number }>;
+  }> {
     const samples = await this.sampleRepo.find({
-      // ⚠ tenantId 必带：prompt/completion 是真实用户消息，跨租户取样等于数据泄露
       where: {
         taskType,
         quality: MoreThanOrEqual(E4_MIN_QUALITY),
@@ -328,6 +246,11 @@ export class E4DistillationService {
     });
 
     const lines: string[] = [];
+    const sampleRefs: Array<{
+      id: string;
+      promptHash: string;
+      quality: number;
+    }> = [];
     const seenPrompts = new Set<string>();
     for (const s of samples) {
       const prompt = (s.prompt ?? '').trim();
@@ -343,8 +266,331 @@ export class E4DistillationService {
           ],
         }),
       );
+      sampleRefs.push({
+        id: String(s.id ?? ''),
+        promptHash: createHash('sha256')
+          .update(prompt)
+          .digest('hex')
+          .slice(0, 16),
+        quality: Number(s.quality ?? 0),
+      });
     }
 
-    return { taskType, count: lines.length, jsonl: lines.join('\n') };
+    return {
+      taskType,
+      count: lines.length,
+      jsonl: lines.join('\n'),
+      sampleRefs,
+    };
   }
+
+  /**
+   * 生成 Agent 能力包候选并以 staged 状态落库。
+   *
+   * 确定性生成（无外部模型调用）：六类能力包内容全部由达标样本与固定策略模板
+   * 拼装；去实例化检查后再落 ai_evolution_version，status=staged、
+   * evaluation.status=pending_review、approvedBy=null，人工确认前不得激活。
+   */
+  async produceCapabilityCandidate(
+    taskType: string,
+    options: { force?: boolean; tenantId?: string } = {},
+  ): Promise<CapabilityCandidateResult> {
+    const task = (taskType ?? '').trim();
+    if (!task) {
+      return { ok: false, message: 'taskType 不能为空' };
+    }
+    if (!TASK_TYPE_RE.test(task)) {
+      return {
+        ok: false,
+        message: `taskType 含非法字符（仅允许字母数字与 _ . -，≤60 字符）：${task.slice(0, 40)}`,
+      };
+    }
+    const tenantId = options.tenantId ?? DEFAULT_TENANT_ID;
+
+    // 1. 就绪门控（与旧路径同口径；force 只降样本门槛，不跳过租户隔离）
+    const readiness = (await this.readiness(tenantId)).find(
+      (r) => r.taskType === task,
+    );
+    if (!options.force && (!readiness || !readiness.ready)) {
+      const avgGap =
+        readiness && readiness.avgQuality < E4_MIN_QUALITY
+          ? `，当前平均质量 ${readiness.avgQuality}（需 ≥${E4_MIN_QUALITY}）`
+          : '';
+      return {
+        ok: false,
+        message: `E4 候选生成门控未通过：${task} 需 ≥${E4_MIN_SAMPLES} 条 quality≥${E4_MIN_QUALITY} 样本（当前 ${
+          readiness?.qualifiedSamples ?? 0
+        } 条${avgGap}），可用 readiness 看板跟进积累进度`,
+      };
+    }
+
+    // 2. 达标样本（只读视图）
+    const dataset = await this.exportDataset(task, 100, tenantId);
+    if (dataset.count < E4_FORCE_MIN_SAMPLES) {
+      return {
+        ok: false,
+        message: `有效样本不足（${dataset.count}/${E4_FORCE_MIN_SAMPLES}，需≥${E4_FORCE_MIN_SAMPLES} 条 JSON 格式样本），先通过评分回流积累`,
+      };
+    }
+    const parsed = dataset.jsonl
+      .split('\n')
+      .map((l) => {
+        try {
+          const m = JSON.parse(l) as {
+            messages: Array<{ role: string; content: string }>;
+          };
+          return m.messages;
+        } catch {
+          return null;
+        }
+      })
+      .filter((m): m is Array<{ role: string; content: string }> => Boolean(m));
+    if (parsed.length < E4_FORCE_MIN_SAMPLES) {
+      return {
+        ok: false,
+        message: `可解析样本不足（${parsed.length}/${E4_FORCE_MIN_SAMPLES}，共 ${dataset.count} 行 JSON 格式异常），请检查样本内容`,
+      };
+    }
+
+    // 3. 去实例化检查 + 风险登记（在能力包正文拼装前完成）
+    const piiStats = { count: 0, fields: new Set<string>() };
+    let injectionHits = 0;
+    const clean = (s: string): string =>
+      s
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+        .replace(/\n+/g, ' ');
+    const safe = (s: string): string => {
+      const text = clean(s);
+      if (INJECTION_RE.test(text)) injectionHits++;
+      return this.redact(text, piiStats);
+    };
+
+    const usedRefs = dataset.sampleRefs.slice(0, E4_EXAMPLE_COUNT);
+    const fewShot = parsed.slice(0, E4_EXAMPLE_COUNT).map((m) => ({
+      user: safe(m[0]?.content ?? ''),
+      assistant: safe(m[1]?.content ?? ''),
+    }));
+    const openings = parsed
+      .slice(0, 3)
+      .map((m) => safe(m[0]?.content ?? '').slice(0, 60))
+      .filter((s) => s.length > 0);
+
+    const capabilities: CapabilityBlock[] = [
+      {
+        kind: 'prompt_rule',
+        content: `任务类型「${task}」按固定口径执行：①复述用户目标；②只调用既有授权工具（不扩大权限）；③输出结构化结果；④写操作失败不自动重试，转人工确认。共性开场：${openings.join(' / ') || '（样本不足，待人工补充）'}`,
+        source: 'deterministic_template.ai_sample',
+        sampleRefs: usedRefs.map((r) => r.id),
+      },
+      {
+        kind: 'few_shot_pack',
+        content: JSON.stringify(fewShot),
+        source: 'ai_sample.quality>=4',
+        sampleRefs: usedRefs.map((r) => r.id),
+      },
+      {
+        kind: 'tool_policy',
+        content: JSON.stringify({
+          mode: 'deny_by_default',
+          allowedTools: [],
+          permissionSemantics: 'unchanged',
+          note: '能力包候选不新增工具权限；工具调用仍走既有权限守卫',
+        }),
+        source: 'fixed_policy',
+        sampleRefs: [],
+      },
+      {
+        kind: 'workflow_policy',
+        content: JSON.stringify({
+          steps: ['理解任务', '按既有权限执行', '校验结果', '失败转人工'],
+          writeRetry: false,
+          crossTenant: false,
+        }),
+        source: 'fixed_policy',
+        sampleRefs: [],
+      },
+      {
+        kind: 'memory_policy',
+        content: JSON.stringify({
+          scope: 'tenant',
+          allowCrossTenant: false,
+          persistCandidate: false,
+          note: '候选阶段不写长期记忆',
+        }),
+        source: 'fixed_policy',
+        sampleRefs: [],
+      },
+      {
+        kind: 'knowledge_rule',
+        content: JSON.stringify({
+          source: 'ai_sample',
+          tenantScoped: true,
+          includeSensitive: false,
+          redactionRequired: true,
+        }),
+        source: 'fixed_policy',
+        sampleRefs: [],
+      },
+    ];
+
+    const riskReasons: string[] = [];
+    if (piiStats.count > 0) {
+      riskReasons.push(
+        `检测到疑似个人信息并已替换为占位符（${piiStats.count} 处）`,
+      );
+    }
+    if (injectionHits > 0) {
+      riskReasons.push(
+        `样本含疑似指令注入痕迹（${injectionHits} 条），需人工复核`,
+      );
+    }
+    if (riskReasons.length === 0)
+      riskReasons.push('未检测到疑似个人信息或指令注入痕迹');
+    const riskLevel =
+      injectionHits > 0 ? 'high' : piiStats.count > 0 ? 'medium' : 'low';
+
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+    const artifact = `cap_candidate.${task.slice(0, 48)}`;
+    const payloadHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          task,
+          tenantId,
+          capabilities,
+          sampleRefs: dataset.sampleRefs,
+        }),
+      )
+      .digest('hex')
+      .slice(0, 8);
+    const version = `${stamp}-${payloadHash}`;
+    const submittedBy =
+      this.configService.get<string>('E4_CANDIDATE_SUBMITTER', 'e4-auto') ||
+      'e4-auto';
+
+    const candidate: AgentCapabilityCandidate = {
+      taskType: task,
+      tenantId,
+      artifact,
+      version,
+      kinds: [...CAPABILITY_KINDS],
+      capabilities,
+      source: {
+        kind: 'ai_sample',
+        tenantId,
+        taskType: task,
+        query: 'quality>=4 AND tenant_id=:tid AND task_type=:task',
+      },
+      samples: {
+        count: dataset.count,
+        used: parsed.length,
+        refs: dataset.sampleRefs,
+      },
+      deinstantiation: {
+        checked: true,
+        redactions: piiStats.count,
+        redactedFields: [...piiStats.fields].sort(),
+        injectionHits,
+        passed: true,
+      },
+      risk: {
+        level: riskLevel,
+        reasons: riskReasons,
+        requiresHumanReview: true,
+      },
+      evaluation: {
+        status: 'pending_review',
+        regressionAccuracy: null,
+        evaluatedAt: null,
+      },
+      review: {
+        status: 'staged',
+        activation: 'manual_only',
+        submittedBy,
+      },
+      createdAt: new Date().toISOString(),
+    };
+
+    // 4. 落库：复用 ai_evolution_version，不新增迁移；完整候选存 change_summary。
+    // REVIEW_STATUS_MARKER_DO_NOT_REMOVE
+    const entity = this.candidateRepo.create({
+      artifact,
+      fromVersion: null,
+      toVersion: version,
+      changeSummary: JSON.stringify(candidate),
+      trigger: 'auto_learn',
+      status: 'staged',
+      approvedBy: null,
+      regressionAccuracy: null,
+      regressionEvaluatedAt: null,
+    });
+    const saved = await this.candidateRepo.save(entity);
+    candidate.candidateId = String(saved.id);
+    candidate.review.dbId = Number(saved.id);
+    candidate.review.approvedBy = saved.approvedBy ?? null;
+
+    return {
+      ok: true,
+      deprecated: false,
+      candidateId: String(saved.id),
+      artifact,
+      version,
+      candidate,
+      message:
+        'Agent 能力包候选已生成并以 staged 落库，评测状态 pending_review，须人工审核后才能激活',
+    };
+  }
+
+  /** 候选列表（供总台审核；按 taskType/tenantId 过滤，不返回模型文件） */
+  async listCapabilityCandidates(
+    taskType?: string,
+    tenantId?: string,
+  ): Promise<AgentCapabilityCandidate[]> {
+    const qb = this.candidateRepo
+      .createQueryBuilder('v')
+      .orderBy('v.id', 'DESC')
+      .take(100);
+    if (taskType) {
+      qb.andWhere('v.artifact = :artifact', {
+        artifact: `cap_candidate.${taskType.slice(0, 48)}`,
+      });
+    }
+    const rows = await qb.getMany();
+    return rows
+      .map((r) => {
+        const parsed = JSON.parse(
+          r.changeSummary ?? '{}',
+        ) as AgentCapabilityCandidate;
+        return {
+          ...parsed,
+          candidateId: String(r.id),
+          review: {
+            ...parsed.review,
+            dbId: Number(r.id),
+            status: r.status as 'staged',
+            approvedBy: r.approvedBy ?? null,
+          },
+        };
+      })
+      .filter((c) => (tenantId ? c.tenantId === tenantId : true))
+      .filter((c) => (taskType ? c.taskType === taskType : true));
+  }
+
+  /** 去实例化：命中已知 PII 形态即替换为占位符，并累计检查报告。 */
+  // REDACTION_MARKER_DO_NOT_REMOVE
+  private redact(
+    text: string,
+    stats: { count: number; fields: Set<string> },
+  ): string {
+    let out = text;
+    for (const p of PII_PATTERNS) {
+      out = out.replace(p.re, () => {
+        stats.count++;
+        stats.fields.add(p.name);
+        return `[REDACTED_${p.name.toUpperCase()}]`;
+      });
+    }
+    return out;
+  }
+  // REDACTION_MARKER_END
 }

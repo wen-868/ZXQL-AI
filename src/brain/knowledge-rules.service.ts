@@ -142,4 +142,23 @@ export class KnowledgeRulesService {
     }
     return out.trim().length > 0 ? out : undefined;
   }
+
+  /**
+   * 列出知识规则覆盖的业务域（供 Capability Resolver 知识层使用）
+   *
+   * 只返回域键与文档数，不返回规则正文；目录缺失/加载失败时返回空数组
+   *（与 getRulesContext 的降级口径一致，不阻断解析）。
+   */
+  listDomains(): Array<{ domain: string; files: number }> {
+    const docs = this.load();
+    const counts = new Map<string, number>();
+    for (const d of docs) {
+      for (const c of d.categories) {
+        counts.set(c, (counts.get(c) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([domain, files]) => ({ domain, files }))
+      .sort((a, b) => a.domain.localeCompare(b.domain));
+  }
 }

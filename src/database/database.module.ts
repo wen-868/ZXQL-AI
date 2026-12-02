@@ -45,6 +45,16 @@ import { AiApprovalEntity } from './entities/ai-approval.entity';
 import { AiScheduleEntity } from './entities/ai-schedule.entity';
 // R101-AI-40 办公批次 5：站内通知
 import { AiNoticeEntity } from './entities/ai-notice.entity';
+// AI-AGENT-CENTRAL-CAPABILITY-MARKET-01：总台能力市场（迁移 027）
+// 候选 → 版本 → 评测 → 审核 → 绑定 + 审计链（append-only）
+import { AiCapabilityCandidateEntity } from './entities/ai-capability-candidate.entity';
+import { AiCapabilityVersionEntity } from './entities/ai-capability-version.entity';
+import { AiCapabilityEvaluationEntity } from './entities/ai-capability-evaluation.entity';
+import { AiCapabilityReviewEntity } from './entities/ai-capability-review.entity';
+import { AiCapabilityBindingEntity } from './entities/ai-capability-binding.entity';
+import { AiCapabilityAuditEntity } from './entities/ai-capability-audit.entity';
+// AI-AGENT-CAPABILITY-DISTRIBUTION-01：能力解析审计快照（迁移 029）
+import { AiCapabilityResolutionEntity } from './entities/ai-capability-resolution.entity';
 import {
   ensureStandaloneDbDirectory,
   isStandaloneMode,
@@ -95,6 +105,15 @@ export const AI_ENTITIES = [
   AiScheduleEntity,
   // R101-AI-40 办公批次 5：站内通知（t_ai_notice，迁移 022 / sqlite 增量 005）
   AiNoticeEntity,
+  // AI-AGENT-CENTRAL-CAPABILITY-MARKET-01：总台能力市场（迁移 027 / sqlite 增量 007）
+  AiCapabilityCandidateEntity,
+  AiCapabilityVersionEntity,
+  AiCapabilityEvaluationEntity,
+  AiCapabilityReviewEntity,
+  AiCapabilityBindingEntity,
+  AiCapabilityAuditEntity,
+  // AI-AGENT-CAPABILITY-DISTRIBUTION-01：能力解析审计（迁移 029）
+  AiCapabilityResolutionEntity,
 ];
 
 /**
