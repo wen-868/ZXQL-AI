@@ -1,12 +1,8 @@
 import {
-  OfficeWebQueryService
-  extractOfficePage
+  OfficeWebQueryService,
+  extractOfficePage,
 } from './office-web-query.service';
-import {
-  OfficeContext
-  OfficeError
-  
-} from './office.types';
+import { OfficeContext, OfficeError } from './office.types';
 
 const ctx: OfficeContext = { tenantId: 'tenant-a', userId: 'user-1' };
 
@@ -31,7 +27,7 @@ describe('OfficeWebQueryService（Web 查询/页面提取）', () => {
     expect(page.text).not.toContain('color:red');
     expect(page.publishedAt).toBe('2026-01-02T03:04:05Z');
     expect(page.links).toEqual([
-      { text: '下一页', url: 'https://example.com/next' }
+      { text: '下一页', url: 'https://example.com/next' },
     ]);
   });
 
@@ -47,16 +43,17 @@ describe('OfficeWebQueryService（Web 查询/页面提取）', () => {
 
   it('有 provider 时每条结果都必须带来源/URL/抓取时间/引用标识', async () => {
     const provider = {
-      search: async () => Promise.resolve([
-        {
-          title: '官方数据'
-          url: 'https://example.com/data'
-          snippet: '2026 年数据'
-          publishedAt: '2026-01-01T00:00:00Z'
-          source: 'example.com'
-        }
-        { title: '无来源', url: '' }
-      ])
+      search: async () =>
+        Promise.resolve([
+          {
+            title: '官方数据',
+            url: 'https://example.com/data',
+            snippet: '2026 年数据',
+            publishedAt: '2026-01-01T00:00:00Z',
+            source: 'example.com',
+          },
+          { title: '无来源', url: '' },
+        ]),
     };
     const service = new OfficeWebQueryService(provider);
     const result = await service.query({ query: '数据', maxResults: 5 }, ctx);
@@ -75,19 +72,19 @@ describe('OfficeWebQueryService（Web 查询/页面提取）', () => {
   it('拒绝非 HTTPS 页面地址，且缺参 fail-closed', async () => {
     const service = new OfficeWebQueryService();
     await expect(
-      service.query({ mode: 'page', url: 'http://example.com/a' }, ctx)
+      service.query({ mode: 'page', url: 'http://example.com/a' }, ctx),
     ).rejects.toBeInstanceOf(OfficeError);
     await expect(service.query({ mode: 'page' }, ctx)).rejects.toBeInstanceOf(
-      OfficeError
+      OfficeError,
     );
     await expect(service.query({ mode: 'search' }, ctx)).rejects.toBeInstanceOf(
-      OfficeError
+      OfficeError,
     );
     await expect(
       new OfficeWebQueryService().query(
-        { query: 'x' }
-        { tenantId: '', userId: 'u' }
-      )
+        { query: 'x' },
+        { tenantId: '', userId: 'u' },
+      ),
     ).rejects.toBeInstanceOf(OfficeError);
   });
 });

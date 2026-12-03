@@ -11,9 +11,9 @@ import { AuditLogger } from '../bridge/audit-logger';
 import { AdminGuard, getAdminIdentity } from '../tenant/admin-auth.guard';
 import { OfficeFoundationService } from './office-foundation.service';
 import { OfficeWebQueryService } from './office-web-query.service';
-import {
+import { OfficeError } from './office.types';
+import type {
   OfficeContext,
-  OfficeError,
   OfficeExcelAnalyzeRequest,
   OfficeResult,
   OfficeWebQueryRequest,
@@ -51,6 +51,7 @@ export class OfficeFoundationController {
     const started = Date.now();
     try {
       const result = this.excel.analyzeExcel(body, ctx);
+      await Promise.resolve();
       this.recordAudit(result, ctx, Date.now() - started);
       return result;
     } catch (err) {

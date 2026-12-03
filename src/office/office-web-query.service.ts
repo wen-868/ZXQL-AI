@@ -281,7 +281,8 @@ export class OfficeWebQueryService {
         );
       }
       html = typeof res.data === 'string' ? res.data : String(res.data ?? '');
-      const request = res.request as { res?: { responseUrl?: string } } | undefined;
+      const request = res.request as
+        { res?: { responseUrl?: string } } | undefined;
       finalUrl = request?.res?.responseUrl ?? safeUrl;
     } catch (err) {
       if (err instanceof OfficeError) throw err;

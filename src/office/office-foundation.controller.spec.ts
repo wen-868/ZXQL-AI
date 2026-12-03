@@ -74,7 +74,10 @@ describe('OfficeFoundationController（身份/租户 fail-closed）', () => {
     expect(audit.logToolExecution).toHaveBeenCalledWith(
       expect.objectContaining({
         toolName: 'office.foundation',
-        context: expect.objectContaining({ tenantId: 'tenant-a', userId: '7' }) as unknown,
+        context: expect.objectContaining({
+          tenantId: 'tenant-a',
+          userId: '7',
+        }) as unknown,
       }),
     );
   });
