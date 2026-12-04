@@ -16,6 +16,7 @@ import { ProactiveModule } from './brain/proactive/proactive.module';
 import { RagModule } from './rag/rag.module';
 import { OpsModule } from './ops/ops.module';
 import { EvolutionModule } from './evolution/evolution.module';
+import { OfficeModule } from './office/office.module';
 // R101-AI-47：ReadinessService 归位独立 ReadinessModule（只依赖 database 叶子 ⇒ 无环）；
 //   本模块 import 它即可让 AppController 解析，不再直接注册（单一实例）。
 import { ReadinessModule } from './ops/readiness.module';
@@ -69,6 +70,8 @@ import { ScheduleReminderModule } from './brain/proactive/schedule-reminder.modu
     EvolutionModule,
     // R101-AI-47：就绪探针（独立模块，只依赖 database 叶子 ⇒ 任何模块 import 无环）
     ReadinessModule,
+    // AI-OFFICE-FOUNDATION-01：AI 办公 P0 原生能力（Excel/CSV + Web 查询 + 统一结果契约）
+    OfficeModule,
     ScheduleReminderModule,
   ],
   controllers: [AppController],
