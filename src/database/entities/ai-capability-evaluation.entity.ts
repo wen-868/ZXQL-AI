@@ -57,10 +57,20 @@ export class AiCapabilityEvaluationEntity {
   @Column({ name: 'case_total', type: 'int', default: 0, comment: '用例总数' })
   caseTotal!: number;
 
-  @Column({ name: 'case_passed', type: 'int', default: 0, comment: '通过用例数' })
+  @Column({
+    name: 'case_passed',
+    type: 'int',
+    default: 0,
+    comment: '通过用例数',
+  })
   casePassed!: number;
 
-  @Column({ name: 'case_failed', type: 'int', default: 0, comment: '失败用例数' })
+  @Column({
+    name: 'case_failed',
+    type: 'int',
+    default: 0,
+    comment: '失败用例数',
+  })
   caseFailed!: number;
 
   @Column({

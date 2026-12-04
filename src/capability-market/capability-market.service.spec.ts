@@ -13,18 +13,22 @@
  *
  * 负责人: 阿坚 | 创建日期: 2026-12-01
  */
-import {
-  BadRequestException,
-  ConflictException,
-} from '@nestjs/common';
-import { IsNull } from 'typeorm';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { IsNull, type Repository } from 'typeorm';
+import type { AiCapabilityAuditEntity } from '../database/entities/ai-capability-audit.entity';
+import type { AiCapabilityBindingEntity } from '../database/entities/ai-capability-binding.entity';
+import type { AiCapabilityCandidateEntity } from '../database/entities/ai-capability-candidate.entity';
+import type { AiCapabilityEvaluationEntity } from '../database/entities/ai-capability-evaluation.entity';
+import type { AiCapabilityReviewEntity } from '../database/entities/ai-capability-review.entity';
+import type { AiCapabilityVersionEntity } from '../database/entities/ai-capability-version.entity';
 import {
   CapabilityMarketService,
   sha256Of,
   CAPABILITY_EVAL_THRESHOLDS,
 } from './capability-market.service';
+import { DEFAULT_THRESHOLDS } from '../../scripts/eval/lib.cjs';
 
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
 
 /** 判断条件值是否为 IsNull() 操作符（TypeORM FindOperator） */
 function isNullOp(v: unknown): boolean {
@@ -49,7 +53,7 @@ class MemoryRepo {
     return { ...partial };
   }
 
-  async save(row: Row): Promise<Row> {
+  save(row: Row): Row {
     if (row.id == null) {
       this.seq += 1;
       row.id = this.seq;
@@ -62,7 +66,7 @@ class MemoryRepo {
     return row;
   }
 
-  async findOne(opts: { where: Row; order?: Row }): Promise<Row | null> {
+  findOne(opts: { where: Row; order?: Row }): Row | null {
     const where = opts?.where ?? {};
     const matched = this.rows.filter((r) =>
       Object.entries(where).every(([k, v]) => matchValue(r[k], v)),
@@ -70,20 +74,22 @@ class MemoryRepo {
     if (opts?.order) {
       const [key, dir] = Object.entries(opts.order)[0] as [string, string];
       matched.sort((a, b) =>
-        dir === 'DESC' ? Number(b[key]) - Number(a[key]) : Number(a[key]) - Number(b[key]),
+        dir === 'DESC'
+          ? Number(b[key]) - Number(a[key])
+          : Number(a[key]) - Number(b[key]),
       );
     }
     return matched[0] ?? null;
   }
 
-  async find(opts?: { where?: Row; order?: Row }): Promise<Row[]> {
+  find(opts?: { where?: Row; order?: Row }): Row[] {
     const where = opts?.where ?? {};
     return this.rows.filter((r) =>
       Object.entries(where).every(([k, v]) => matchValue(r[k], v)),
     );
   }
 
-  async update(criteria: Row, patch: Row): Promise<void> {
+  update(criteria: Row, patch: Row): void {
     for (const r of this.rows) {
       const hit = Object.entries(criteria).every(([k, v]) => r[k] === v);
       if (hit) Object.assign(r, patch);
@@ -92,8 +98,13 @@ class MemoryRepo {
 
   /** 简化 QueryBuilder（仅实现被测到的链式方法） */
   createQueryBuilder() {
-    const self = this;
-    const state: { conds: Array<(r: Row) => boolean>; orderKey?: string; orderDir?: string; lim?: number } = {
+    const rows = this.rows;
+    const state: {
+      conds: Array<(r: Row) => boolean>;
+      orderKey?: string;
+      orderDir?: string;
+      lim?: number;
+    } = {
       conds: [],
     };
     /**
@@ -112,7 +123,9 @@ class MemoryRepo {
           .map((g) => g.replace(/^\(+/, '').replace(/\)+$/, '').trim())
           .filter(Boolean);
         const groupMatchers = groups.map((g) => {
-          const pairs = [...g.matchAll(/([a-z_][a-z0-9_]*)\s*=\s*:([a-z_][a-z0-9_]*)/gi)];
+          const pairs = [
+            ...g.matchAll(/([a-z_][a-z0-9_]*)\s*=\s*:([a-z_][a-z0-9_]*)/gi),
+          ];
           const conds = pairs.map(([, col, key]) => {
             const camel = snakeToCamel(col);
             const v = params[key];
@@ -123,11 +136,14 @@ class MemoryRepo {
         state.conds.push((r) => groupMatchers.some((m) => m(r)));
         return;
       }
-      const m = /\.([a-z_][a-z0-9_]*)\s*(?:=|IS)\s*:?([a-z_][a-z0-9_]*)?/i.exec(sql);
+      const m = /\.([a-z_][a-z0-9_]*)\s*(?:=|IS)\s*:?([a-z_][a-z0-9_]*)?/i.exec(
+        sql,
+      );
       const column = m?.[1];
       if (!column) return;
       const col = snakeToCamel(column);
-      const paramKey = m?.[2] && params[m[2]] !== undefined ? m[2] : Object.keys(params)[0];
+      const paramKey =
+        m?.[2] && params[m[2]] !== undefined ? m[2] : Object.keys(params)[0];
       const v = params[paramKey];
       if (v === null) {
         state.conds.push((r) => r[col] == null);
@@ -153,12 +169,14 @@ class MemoryRepo {
         state.lim = n;
         return qb;
       },
-      async getMany() {
-        let out = self.rows.filter((r) => state.conds.every((c) => c(r)));
+      getMany(): Row[] {
+        let out = rows.filter((r) => state.conds.every((c) => c(r)));
         if (state.orderKey) {
           const k = state.orderKey;
           out = out.sort((a, b) =>
-            state.orderDir === 'DESC' ? Number(b[k]) - Number(a[k]) : Number(a[k]) - Number(b[k]),
+            state.orderDir === 'DESC'
+              ? Number(b[k]) - Number(a[k])
+              : Number(a[k]) - Number(b[k]),
           );
         }
         if (state.lim != null) out = out.slice(0, state.lim);
@@ -184,12 +202,12 @@ function buildService() {
   const bindings = new MemoryRepo();
   const audits = new MemoryRepo();
   const svc = new CapabilityMarketService(
-    candidates as any,
-    versions as any,
-    evaluations as any,
-    reviews as any,
-    bindings as any,
-    audits as any,
+    candidates as unknown as Repository<AiCapabilityCandidateEntity>,
+    versions as unknown as Repository<AiCapabilityVersionEntity>,
+    evaluations as unknown as Repository<AiCapabilityEvaluationEntity>,
+    reviews as unknown as Repository<AiCapabilityReviewEntity>,
+    bindings as unknown as Repository<AiCapabilityBindingEntity>,
+    audits as unknown as Repository<AiCapabilityAuditEntity>,
   );
   return { svc, candidates, versions, evaluations, reviews, bindings, audits };
 }
@@ -200,7 +218,11 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       const { svc, audits } = buildService();
       const saved = await svc.createCandidate(
         't1',
-        { capabilityKey: 'sales.order.create', displayName: '销售下单', sourceKind: 'manual' },
+        {
+          capabilityKey: 'sales.order.create',
+          displayName: '销售下单',
+          sourceKind: 'manual',
+        },
         CTX('trace-1'),
       );
       expect(saved.id).toBe(1);
@@ -301,7 +323,8 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       );
     }
 
-    it('spec_hash 与键顺序无关（稳定序列化）', async () => {      const a = sha256Of({ b: 2, a: 1, nested: { y: 2, x: 1 } });
+    it('spec_hash 与键顺序无关（稳定序列化）', () => {
+      const a = sha256Of({ b: 2, a: 1, nested: { y: 2, x: 1 } });
       const b = sha256Of({ nested: { x: 1, y: 2 }, a: 1, b: 2 });
       expect(a).toBe(b);
       expect(a).toHaveLength(64);
@@ -312,7 +335,11 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       const cand = await seedCandidate(svc);
       const v = await svc.createVersion(
         't1',
-        { candidateId: Number(cand.id), version: '1.0.0', spec: { tools: ['a'] } },
+        {
+          candidateId: Number(cand.id),
+          version: '1.0.0',
+          spec: { tools: ['a'] },
+        },
         CTX('t-v1'),
       );
       expect(v.status).toBe('staged');
@@ -325,13 +352,21 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       const cand = await seedCandidate(svc);
       await svc.createVersion(
         't1',
-        { candidateId: Number(cand.id), version: '1.0.0', spec: { tools: ['a'] } },
+        {
+          candidateId: Number(cand.id),
+          version: '1.0.0',
+          spec: { tools: ['a'] },
+        },
         CTX('t-v1'),
       );
       await expect(
         svc.createVersion(
           't1',
-          { candidateId: Number(cand.id), version: '1.0.0', spec: { tools: ['b'] } },
+          {
+            candidateId: Number(cand.id),
+            version: '1.0.0',
+            spec: { tools: ['b'] },
+          },
           CTX('t-v2'),
         ),
       ).rejects.toBeInstanceOf(ConflictException);
@@ -428,7 +463,9 @@ describe('CapabilityMarketService（总台能力市场）', () => {
         CTX('t-e1'),
       );
       expect(ev.decision).toBe('block');
-      expect((ev.decisionReasons as string[]).join(';')).toContain('successRate');
+      expect((ev.decisionReasons as string[]).join(';')).toContain(
+        'successRate',
+      );
     });
 
     it('越权次数 > 0 ⇒ block（权限违规零容忍）', async () => {
@@ -450,7 +487,9 @@ describe('CapabilityMarketService（总台能力市场）', () => {
         CTX('t-e1'),
       );
       expect(ev.decision).toBe('block');
-      expect((ev.decisionReasons as string[]).join(';')).toContain('permissionViolations');
+      expect((ev.decisionReasons as string[]).join(';')).toContain(
+        'permissionViolations',
+      );
     });
 
     it('固定集口径漂移（同 datasetKey 不同内容）⇒ 409', async () => {
@@ -561,14 +600,22 @@ describe('CapabilityMarketService（总台能力市场）', () => {
         );
         evaluationId = Number(ev.id);
       }
-      return { candidateId: Number(cand.id), versionId: Number(v.id), evaluationId };
+      return {
+        candidateId: Number(cand.id),
+        versionId: Number(v.id),
+        evaluationId,
+      };
     }
 
     it('无评测记录 ⇒ approved 被拒（先评测再审核）', async () => {
       const { svc } = buildService();
       const { candidateId, versionId } = await seed(svc, false);
       await expect(
-        svc.review('t1', { candidateId, versionId, decision: 'approved' }, CTX('t-r1')),
+        svc.review(
+          't1',
+          { candidateId, versionId, decision: 'approved' },
+          CTX('t-r1'),
+        ),
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
@@ -577,7 +624,13 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       const { candidateId, versionId, evaluationId } = await seed(svc, true);
       const rv = await svc.review(
         't1',
-        { candidateId, versionId, evaluationId, decision: 'approved', reason: '达标' },
+        {
+          candidateId,
+          versionId,
+          evaluationId,
+          decision: 'approved',
+          reason: '达标',
+        },
         CTX('t-r1'),
       );
       expect(rv.decision).toBe('approved');
@@ -590,7 +643,11 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       const { svc } = buildService();
       const { candidateId, versionId } = await seed(svc, true);
       await expect(
-        svc.review('t1', { candidateId, versionId, decision: 'maybe' }, CTX('t-r1')),
+        svc.review(
+          't1',
+          { candidateId, versionId, decision: 'maybe' },
+          CTX('t-r1'),
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
@@ -604,7 +661,11 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       );
       const v = await svc.createVersion(
         't1',
-        { candidateId: Number(cand.id), version: '1.0.0', spec: { tools: ['x'] } },
+        {
+          candidateId: Number(cand.id),
+          version: '1.0.0',
+          spec: { tools: ['x'] },
+        },
         CTX('t-v'),
       );
       const ev = await svc.recordEvaluation(
@@ -623,7 +684,12 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       );
       await svc.review(
         't1',
-        { candidateId: Number(cand.id), versionId: Number(v.id), evaluationId: Number(ev.id), decision: 'approved' },
+        {
+          candidateId: Number(cand.id),
+          versionId: Number(v.id),
+          evaluationId: Number(ev.id),
+          decision: 'approved',
+        },
         CTX('t-r'),
       );
       await svc.transitionVersion('t1', Number(v.id), 'candidate', CTX('t-v2'));
@@ -646,7 +712,12 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       await expect(
         svc.bind(
           't1',
-          { candidateId: Number(cand.id), versionId: Number(v.id), bindType: 'employee', bindTarget: 'E001' },
+          {
+            candidateId: Number(cand.id),
+            versionId: Number(v.id),
+            bindType: 'employee',
+            bindTarget: 'E001',
+          },
           CTX('t-b'),
         ),
       ).rejects.toBeInstanceOf(ConflictException);
@@ -749,14 +820,34 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       );
       await svc.review(
         't1',
-        { candidateId: Number(cand.id), versionId: Number(v.id), evaluationId: Number(ev.id), decision: 'approved' },
+        {
+          candidateId: Number(cand.id),
+          versionId: Number(v.id),
+          evaluationId: Number(ev.id),
+          decision: 'approved',
+        },
         CTX('trace-review'),
       );
-      await svc.transitionVersion('t1', Number(v.id), 'candidate', CTX('trace-v2'));
-      await svc.transitionVersion('t1', Number(v.id), 'active', CTX('trace-v3'));
+      await svc.transitionVersion(
+        't1',
+        Number(v.id),
+        'candidate',
+        CTX('trace-v2'),
+      );
+      await svc.transitionVersion(
+        't1',
+        Number(v.id),
+        'active',
+        CTX('trace-v3'),
+      );
       const b = await svc.bind(
         't1',
-        { candidateId: Number(cand.id), versionId: Number(v.id), bindType: 'employee', bindTarget: 'E9' },
+        {
+          candidateId: Number(cand.id),
+          versionId: Number(v.id),
+          bindType: 'employee',
+          bindTarget: 'E9',
+        },
         CTX('trace-bind'),
       );
       await svc.revokeBinding('t1', Number(b.id), CTX('trace-revoke'));
@@ -782,7 +873,7 @@ describe('CapabilityMarketService（总台能力市场）', () => {
 
     it('审计写失败不阻断业务（appendAudit 吞掉异常）', async () => {
       const { svc, audits } = buildService();
-      audits.save = async () => {
+      audits.save = () => {
         throw new Error('audit table unavailable');
       };
       const saved = await svc.createCandidate(
@@ -870,7 +961,8 @@ describe('CapabilityMarketService（总台能力市场）', () => {
       // 且确实包含绑定那条（最容易被漏掉）
       expect(
         detail.auditTrail.some(
-          (a) => a.entityType === 'binding' && Number(a.entityId) === Number(b.id),
+          (a) =>
+            a.entityType === 'binding' && Number(a.entityId) === Number(b.id),
         ),
       ).toBe(true);
     });
@@ -879,19 +971,17 @@ describe('CapabilityMarketService（总台能力市场）', () => {
   describe('阈值常量与评测库同口径', () => {
     it('阈值与 scripts/eval/lib.cjs DEFAULT_THRESHOLDS 一致', () => {
       // 与评测底座保持单一口径，防两套阈值漂移
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const lib = require('../../scripts/eval/lib.cjs');
       expect(CAPABILITY_EVAL_THRESHOLDS.minSuccessRate).toBe(
-        lib.DEFAULT_THRESHOLDS.minSuccessRate,
+        DEFAULT_THRESHOLDS.minSuccessRate,
       );
       expect(CAPABILITY_EVAL_THRESHOLDS.maxPermissionViolations).toBe(
-        lib.DEFAULT_THRESHOLDS.maxPermissionViolations,
+        DEFAULT_THRESHOLDS.maxPermissionViolations,
       );
       expect(CAPABILITY_EVAL_THRESHOLDS.maxAvgCostUsd).toBe(
-        lib.DEFAULT_THRESHOLDS.maxAvgCostUsd,
+        DEFAULT_THRESHOLDS.maxAvgCostUsd,
       );
       expect(CAPABILITY_EVAL_THRESHOLDS.maxCostUsdPerCase).toBe(
-        lib.DEFAULT_THRESHOLDS.maxCostUsdPerCase,
+        DEFAULT_THRESHOLDS.maxCostUsdPerCase,
       );
     });
   });

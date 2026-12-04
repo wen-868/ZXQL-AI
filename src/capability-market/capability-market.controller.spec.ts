@@ -15,6 +15,8 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import type { Request } from 'express';
 import { AdminGuard } from '../tenant/admin-auth.guard';
 import { CapabilityMarketController } from './capability-market.controller';
+import type { CapabilityMarketService } from './capability-market.service';
+import type { CapabilityResolverService } from './capability-resolver.service';
 
 /** 造一个带守卫身份的请求（模拟 AdminGuard 验签后的挂载） */
 function reqWith(identity: {
@@ -35,24 +37,22 @@ function buildServiceStub() {
       calls[name] = args;
       return Promise.resolve({ id: 1, ok: true });
     };
-  return {
-    calls,
-    svc: {
-      newAuditTraceId: () => 'trace-fixed',
-      createCandidate: rec('createCandidate'),
-      listCandidates: () => [],
-      getCandidateDetail: rec('getCandidateDetail'),
-      transitionCandidate: rec('transitionCandidate'),
-      createVersion: rec('createVersion'),
-      transitionVersion: rec('transitionVersion'),
-      recordEvaluation: rec('recordEvaluation'),
-      review: rec('review'),
-      bind: rec('bind'),
-      revokeBinding: rec('revokeBinding'),
-      resolveForTarget: () => [],
-      listAudit: () => [],
-    },
-  };
+  const svc = {
+    newAuditTraceId: () => 'trace-fixed',
+    createCandidate: rec('createCandidate'),
+    listCandidates: () => [],
+    getCandidateDetail: rec('getCandidateDetail'),
+    transitionCandidate: rec('transitionCandidate'),
+    createVersion: rec('createVersion'),
+    transitionVersion: rec('transitionVersion'),
+    recordEvaluation: rec('recordEvaluation'),
+    review: rec('review'),
+    bind: rec('bind'),
+    revokeBinding: rec('revokeBinding'),
+    resolveForTarget: () => [],
+    listAudit: () => [],
+  } as unknown as CapabilityMarketService;
+  return { calls, svc };
 }
 
 /** 解析器桩：供控制器第二个构造参数使用 */
@@ -92,7 +92,7 @@ const mockResolver = {
     versionRefs: [],
     skips: [],
   }),
-};
+} as unknown as CapabilityResolverService;
 
 describe('CapabilityMarketController（授权与租户口径）', () => {
   it('① 控制器类级挂载 AdminGuard（无匿名写入口）', () => {
@@ -106,10 +106,7 @@ describe('CapabilityMarketController（授权与租户口径）', () => {
 
   it('② 写动作把守卫身份作为操作者下传，且响应带 traceId', async () => {
     const { svc, calls } = buildServiceStub();
-    const ctrl = new CapabilityMarketController(
-      svc as any,
-      mockResolver as any,
-    );
+    const ctrl = new CapabilityMarketController(svc, mockResolver);
     const req = reqWith({
       identityType: 'platform',
       userId: 7,
@@ -137,10 +134,7 @@ describe('CapabilityMarketController（授权与租户口径）', () => {
 
   it('③ 平台身份未指定租户 ⇒ 400（不允许静默退化）', async () => {
     const { svc } = buildServiceStub();
-    const ctrl = new CapabilityMarketController(
-      svc as any,
-      mockResolver as any,
-    );
+    const ctrl = new CapabilityMarketController(svc, mockResolver);
     const req = reqWith({
       identityType: 'platform',
       userId: 7,
@@ -157,10 +151,7 @@ describe('CapabilityMarketController（授权与租户口径）', () => {
 
   it('③ 商户身份锁本租户：显式请求他人租户 ⇒ 403', async () => {
     const { svc } = buildServiceStub();
-    const ctrl = new CapabilityMarketController(
-      svc as any,
-      mockResolver as any,
-    );
+    const ctrl = new CapabilityMarketController(svc, mockResolver);
     const req = reqWith({
       identityType: 'merchant',
       tenantId: 'own-t',
@@ -179,10 +170,7 @@ describe('CapabilityMarketController（授权与租户口径）', () => {
 
   it('③ 商户身份不传租户 ⇒ 用本租户', async () => {
     const { svc, calls } = buildServiceStub();
-    const ctrl = new CapabilityMarketController(
-      svc as any,
-      mockResolver as any,
-    );
+    const ctrl = new CapabilityMarketController(svc, mockResolver);
     const req = reqWith({
       identityType: 'merchant',
       tenantId: 'own-t',
@@ -199,10 +187,7 @@ describe('CapabilityMarketController（授权与租户口径）', () => {
 
   it('④ 无守卫身份直调控制器 ⇒ 403（防绕过守卫）', async () => {
     const { svc } = buildServiceStub();
-    const ctrl = new CapabilityMarketController(
-      svc as any,
-      mockResolver as any,
-    );
+    const ctrl = new CapabilityMarketController(svc, mockResolver);
     await expect(
       ctrl.createCandidate({} as Request, {
         capabilityKey: 'k1',
@@ -215,10 +200,7 @@ describe('CapabilityMarketController（授权与租户口径）', () => {
 
   it('④ 身份缺 userId ⇒ 400（禁止落空操作者）', async () => {
     const { svc } = buildServiceStub();
-    const ctrl = new CapabilityMarketController(
-      svc as any,
-      mockResolver as any,
-    );
+    const ctrl = new CapabilityMarketController(svc, mockResolver);
     const req = reqWith({
       identityType: 'platform',
       userId: 0,
@@ -236,10 +218,7 @@ describe('CapabilityMarketController（授权与租户口径）', () => {
 
   it('所有写端点方法都接受 req 并解析操作者（逐一断言不落空）', async () => {
     const { svc, calls } = buildServiceStub();
-    const ctrl = new CapabilityMarketController(
-      svc as any,
-      mockResolver as any,
-    );
+    const ctrl = new CapabilityMarketController(svc, mockResolver);
     const req = reqWith({
       identityType: 'platform',
       userId: 7,

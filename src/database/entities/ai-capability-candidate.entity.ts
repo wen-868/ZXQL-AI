@@ -60,7 +60,12 @@ export class AiCapabilityCandidateEntity {
   })
   displayName!: string;
 
-  @Column({ name: 'description', type: 'text', nullable: true, comment: '能力说明' })
+  @Column({
+    name: 'description',
+    type: 'text',
+    nullable: true,
+    comment: '能力说明',
+  })
   description!: string | null;
 
   @Column({
@@ -123,7 +128,12 @@ export class AiCapabilityCandidateEntity {
   })
   createdBy!: string | null;
 
-  @Column({ name: 'deleted_at', type: 'datetime', nullable: true, comment: '软删时间' })
+  @Column({
+    name: 'deleted_at',
+    type: 'datetime',
+    nullable: true,
+    comment: '软删时间',
+  })
   deletedAt!: Date | null;
 
   @Column({

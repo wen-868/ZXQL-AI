@@ -258,7 +258,11 @@ describe('R70-21 ContextBuilder', () => {
   describe('AI-PENDING-HONESTY：写意图挂起态叙述纪律（S5 缺陷④）', () => {
     it('system prompt 必含挂起态叙述纪律段，且明确禁止挂起态宣称完成', () => {
       const prompt = builder.buildSystemPrompt(
-        { ...baseParams, userMessage: '请帮我新增一个商品：名称「验收测试商品X1」，类别为酒水饮料，单价 99.9 元，初始库存 10。' },
+        {
+          ...baseParams,
+          userMessage:
+            '请帮我新增一个商品：名称「验收测试商品X1」，类别为酒水饮料，单价 99.9 元，初始库存 10。',
+        },
         createRegistry(),
       );
       // 纪律段落存在
@@ -281,8 +285,13 @@ describe('R70-21 ContextBuilder', () => {
     });
 
     it('纪律段明确：preview 无的字段禁止输出（防虚构库存等）', () => {
-      const prompt = builder.buildSystemPrompt({ ...baseParams }, createRegistry());
-      expect(prompt).toMatch(/preview[^\n]{0,40}没有[^\n]{0,20}字段|无[^\n]{0,10}字段[^\n]{0,20}禁止/);
+      const prompt = builder.buildSystemPrompt(
+        { ...baseParams },
+        createRegistry(),
+      );
+      expect(prompt).toMatch(
+        /preview[^\n]{0,40}没有[^\n]{0,20}字段|无[^\n]{0,10}字段[^\n]{0,20}禁止/,
+      );
     });
   });
 });

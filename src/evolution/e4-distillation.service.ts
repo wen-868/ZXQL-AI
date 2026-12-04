@@ -168,7 +168,11 @@ export class E4DistillationService {
    * 保留签名以兼容既有控制器与租户解析，但不再读样本、不再发任何出站请求、不再
    * 生成模型文件；始终返回 deprecated 与替代端点。
    */
-  train(\r\n    _taskType: string,\r\n    _options: { force?: boolean; baseModel?: string; tenantId?: string } = {},\r\n  ): Promise<E4DeprecatedResult> {\r\n    return Promise.resolve({
+  train(
+    _taskType: string,
+    _options: { force?: boolean; baseModel?: string; tenantId?: string } = {},
+  ): Promise<E4DeprecatedResult> {
+    return Promise.resolve({
       ok: false,
       deprecated: true,
       code: E4_LEGACY_TRAIN_DEPRECATED,
@@ -176,7 +180,6 @@ export class E4DistillationService {
       message:
         '旧模型生成路径已下线（deprecated），不会生成模型文件；请改用 Agent 能力包候选生成端点，候选须人工审核后才能生效',
     });
-
   }
 
   /**

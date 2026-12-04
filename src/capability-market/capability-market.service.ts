@@ -37,9 +37,7 @@ import {
   AiCapabilityVersionEntity,
   CAPABILITY_VERSION_STATUSES,
 } from '../database/entities/ai-capability-version.entity';
-import {
-  AiCapabilityEvaluationEntity,
-} from '../database/entities/ai-capability-evaluation.entity';
+import { AiCapabilityEvaluationEntity } from '../database/entities/ai-capability-evaluation.entity';
 import {
   AiCapabilityReviewEntity,
   CAPABILITY_REVIEW_DECISIONS,
@@ -178,7 +176,9 @@ export class CapabilityMarketService {
     if (!operator || !operator.id || !String(operator.id).trim()) {
       throw new BadRequestException({
         statusCode: 400,
-        ...aiError('AI_010', { detail: '缺少操作者身份（写动作必须带操作者）' }),
+        ...aiError('AI_010', {
+          detail: '缺少操作者身份（写动作必须带操作者）',
+        }),
       });
     }
   }
@@ -415,7 +415,9 @@ export class CapabilityMarketService {
     reason?: string,
   ): Promise<AiCapabilityCandidateEntity> {
     this.assertOperator(ctx.operator);
-    if (!(CAPABILITY_CANDIDATE_STATUSES as readonly string[]).includes(toStatus)) {
+    if (
+      !(CAPABILITY_CANDIDATE_STATUSES as readonly string[]).includes(toStatus)
+    ) {
       throw new BadRequestException({
         statusCode: 400,
         ...aiError('AI_010', {
@@ -548,7 +550,9 @@ export class CapabilityMarketService {
     ctx: CapabilityAuditContext,
   ): Promise<AiCapabilityVersionEntity> {
     this.assertOperator(ctx.operator);
-    if (!(CAPABILITY_VERSION_STATUSES as readonly string[]).includes(toStatus)) {
+    if (
+      !(CAPABILITY_VERSION_STATUSES as readonly string[]).includes(toStatus)
+    ) {
       throw new BadRequestException({
         statusCode: 400,
         ...aiError('AI_010', {
@@ -646,13 +650,17 @@ export class CapabilityMarketService {
     if (!datasetKey) {
       throw new BadRequestException({
         statusCode: 400,
-        ...aiError('AI_010', { detail: 'datasetKey 不能为空（评测固定集口径必须可追溯）' }),
+        ...aiError('AI_010', {
+          detail: 'datasetKey 不能为空（评测固定集口径必须可追溯）',
+        }),
       });
     }
     if (dto.datasetContent === undefined || dto.datasetContent === null) {
       throw new BadRequestException({
         statusCode: 400,
-        ...aiError('AI_010', { detail: 'datasetContent 不能为空（用于计算固定集哈希）' }),
+        ...aiError('AI_010', {
+          detail: 'datasetContent 不能为空（用于计算固定集哈希）',
+        }),
       });
     }
     const datasetHash = sha256Of(dto.datasetContent);
@@ -700,7 +708,9 @@ export class CapabilityMarketService {
         `successRate ${successRate} < ${CAPABILITY_EVAL_THRESHOLDS.minSuccessRate}`,
       );
     }
-    if (permissionViolations > CAPABILITY_EVAL_THRESHOLDS.maxPermissionViolations) {
+    if (
+      permissionViolations > CAPABILITY_EVAL_THRESHOLDS.maxPermissionViolations
+    ) {
       reasons.push(
         `permissionViolations ${permissionViolations} > ${CAPABILITY_EVAL_THRESHOLDS.maxPermissionViolations}`,
       );
@@ -776,7 +786,9 @@ export class CapabilityMarketService {
     ctx: CapabilityAuditContext,
   ): Promise<AiCapabilityReviewEntity> {
     this.assertOperator(ctx.operator);
-    if (!(CAPABILITY_REVIEW_DECISIONS as readonly string[]).includes(dto.decision)) {
+    if (
+      !(CAPABILITY_REVIEW_DECISIONS as readonly string[]).includes(dto.decision)
+    ) {
       throw new BadRequestException({
         statusCode: 400,
         ...aiError('AI_010', {
@@ -1044,7 +1056,12 @@ export class CapabilityMarketService {
   /** 查询审计链（按 traceId 或实体） */
   async listAudit(
     tenantId: string,
-    filter?: { auditTraceId?: string; entityType?: string; entityId?: number; limit?: number },
+    filter?: {
+      auditTraceId?: string;
+      entityType?: string;
+      entityId?: number;
+      limit?: number;
+    },
   ): Promise<AiCapabilityAuditEntity[]> {
     const qb = this.audits
       .createQueryBuilder('a')

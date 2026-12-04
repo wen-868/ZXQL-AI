@@ -32,8 +32,7 @@ export const CAPABILITY_AUDIT_ACTIONS = [
 
 export type CapabilityAuditEntityType =
   (typeof CAPABILITY_AUDIT_ENTITY_TYPES)[number];
-export type CapabilityAuditAction =
-  (typeof CAPABILITY_AUDIT_ACTIONS)[number];
+export type CapabilityAuditAction = (typeof CAPABILITY_AUDIT_ACTIONS)[number];
 
 @Entity('t_ai_capability_audit')
 @Index('idx_cap_audit_trace', ['auditTraceId'])

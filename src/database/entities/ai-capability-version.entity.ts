@@ -93,7 +93,12 @@ export class AiCapabilityVersionEntity {
   })
   createdBy!: string | null;
 
-  @Column({ name: 'deleted_at', type: 'datetime', nullable: true, comment: '软删时间' })
+  @Column({
+    name: 'deleted_at',
+    type: 'datetime',
+    nullable: true,
+    comment: '软删时间',
+  })
   deletedAt!: Date | null;
 
   @Column({
